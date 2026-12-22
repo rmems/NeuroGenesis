@@ -104,6 +104,18 @@ end
     @test_throws ErrorException classify_walkers(DataFrame(tick = [1]))
 end
 
+@testset "walker role thresholds — inclusive occupancy cutoffs" begin
+    walkers = vcat(fill(1, 100), fill(2, 99), fill(3, 2), [4], fill(5, 1798))
+    ticks = DataFrame(best_walker = walkers)
+    roles = Dict(g.id => g.role for g in classify_walkers(ticks))
+    @test roles[1] == :attractor  # 100 / 2000 = 5%
+    @test roles[2] == :explorer
+    @test roles[3] == :explorer   # 2 / 2000 = 0.1%
+    @test roles[4] == :rare
+    @test_throws ArgumentError classify_walkers(ticks; rare_threshold=0.1)
+    @test_throws ArgumentError classify_walkers(ticks; attractor_threshold=NaN)
+end
+
 @testset "fmt — -0.0 normalization" begin
     @test Surrogate_Viz.fmt(0.0) == "0.0"
     @test Surrogate_Viz.fmt(-0.0) == "0.0"
@@ -122,6 +134,7 @@ end
 @testset "to_int_ms — rounding" begin
     @test Surrogate_Viz.to_int_ms(100.4) == 100
     @test Surrogate_Viz.to_int_ms(100.5) == 100
+    @test Surrogate_Viz.to_int_ms(101.5) == 102
     @test Surrogate_Viz.to_int_ms(0.0) == 0
 end
 
@@ -169,6 +182,8 @@ end
 
     off_summary = Surrogate_Viz.summarise_run(control_off_df, off_run, delta_col, nothing)
     @test off_summary["rows"] == 4
+    @test off_summary["delta_samples"] == 4
+    @test off_summary["entropy_samples"] == 0
     @test off_summary["mean_delta"] ≈ 0.65
     @test off_summary["final_delta"] == 0.8
     @test off_summary["mean_entropy"] === missing
@@ -178,6 +193,54 @@ end
     @test on_summary["mean_delta"] ≈ 1.65
     @test on_summary["mean_entropy"] ≈ 0.25
     @test on_summary["final_entropy"] == 0.4
+end
+
+@testset "summarise_run — independent sample counts" begin
+    run = Dict("id" => "sample", "condition" => "baseline")
+    df = DataFrame(timestamp_ms = [0, 100, 200, 300],
+                   delta = [0.1, 0.3, 0.4, missing],
+                   entropy = [missing, 0.2, missing, 0.6])
+    row = summarise_run(df, run, :delta, :entropy)
+    @test row["rows"] == 4
+    @test row["delta_samples"] == 3
+    @test row["mean_delta"] ≈ 0.8 / 3
+    @test row["final_delta"] == 0.4
+    @test row["entropy_samples"] == 2
+    @test row["mean_entropy"] ≈ 0.4
+    @test row["final_entropy"] == 0.6
+
+    df.entropy .= missing
+    row = summarise_run(df, run, :delta, :entropy)
+    @test row["entropy_samples"] == 0
+    @test ismissing(row["mean_entropy"])
+    @test ismissing(row["final_entropy"])
+    df.delta .= missing
+    @test_throws "empty after dropping missing" summarise_run(df, run, :delta, :entropy)
+    @test_throws "empty DataFrame" summarise_run(df[1:0, :], run, :delta, nothing)
+end
+
+@testset "summarise_run and pairwise_summary — invalid telemetry" begin
+    run = Dict("id" => "sample", "condition" => "baseline")
+    valid = DataFrame(timestamp_ms = [0.0, 100.0, 200.0], delta = [0.1, 0.2, 0.3], entropy = [0.6, 0.7, 0.8])
+    for col in (:delta, :entropy, :timestamp_ms), bad in (NaN, Inf, -Inf)
+        df = copy(valid)
+        df[2, col] = bad
+        @test_throws "run sample: expected a finite value in $col at row 2" summarise_run(df, run, :delta, :entropy)
+        # Reject bad data even when its timestamp would be dropped by the join.
+        @test_throws "on: expected a finite value in $col" pairwise_summary(valid[[1, 3], :], df, :delta, :entropy)
+    end
+    no_time = copy(valid)
+    no_time.timestamp_ms = [0, missing, 200]
+    @test_throws "timestamp_ms at row 2" summarise_run(no_time, run, :delta, nothing)
+    duplicate = valid[[1, 1, 3], :]
+    @test_throws "duplicate timestamp_ms" summarise_run(duplicate, run, :delta, nothing)
+    @test_throws "off: duplicate timestamp_ms" pairwise_summary(duplicate, valid, :delta, nothing)
+    @test_throws "on: duplicate timestamp_ms" pairwise_summary(valid, duplicate, :delta, nothing)
+
+    large = DataFrame(timestamp_ms = [0, 1], delta = fill(floatmax(Float64), 2))
+    @test_throws "non-finite mean_delta" summarise_run(large, run, :delta, nothing)
+    negative = DataFrame(timestamp_ms = [0, 1], delta = -large.delta)
+    @test_throws "pairwise_summary: non-finite" pairwise_summary(large, negative, :delta, nothing)
 end
 
 @testset "pairwise_summary — neutral paired-run mechanics" begin
@@ -196,8 +259,9 @@ end
     delta_col = :saaq_delta_q_v15_target
     entropy_col = :routing_entropy
 
-    joined, summary = Surrogate_Viz.pairwise_summary(control_off_df, control_on_df, delta_col, entropy_col)
+    joined, summary = @test_logs pairwise_summary(control_off_df, control_on_df, delta_col, entropy_col)
 
+    @test summary["unmatched_off"] == summary["unmatched_on"] == 0
     @test nrow(joined) == 3
     @test summary["paired_rows"] == 3
     @test summary["mean_delta_on_minus_off"] ≈ 1.0
@@ -205,6 +269,40 @@ end
     @test summary["final_delta_on_minus_off"] == 1.0
     @test summary["mean_entropy_on_minus_off"] ≈ 0.3
     @test summary["final_entropy_on_minus_off"] == 0.3
+end
+
+@testset "pairwise_summary — exact timestamp overlap" begin
+    off = DataFrame(timestamp_ms = [0, 100, 200, 300], delta = [0.5, 1.0, 2.0, 3.0])
+    on = DataFrame(timestamp_ms = [200, 0, 400], delta = [2.5, 1.75, 4.0])
+    joined, summary = @test_logs (:warn, r"unmatched timestamps .*off=2, on=1, paired=2") begin
+        pairwise_summary(off, on, :delta, nothing)
+    end
+    @test joined.timestamp_ms == [0, 200]
+    @test summary["paired_rows"] == 2
+    @test summary["unmatched_off"] == 2
+    @test summary["unmatched_on"] == 1
+    @test summary["mean_delta_on_minus_off"] == 0.875
+    @test summary["final_delta_on_minus_off"] == 0.5
+    @test_logs (:warn, r"off=1, on=0, paired=3") pairwise_summary(off, off[1:3, :], :delta, nothing)
+
+    # Distinct keys can have the same rounded display timestamp.
+    a = DataFrame(timestamp_ms = [100.4], delta = [1.0])
+    b = DataFrame(timestamp_ms = [100.5], delta = [2.0])
+    @test_throws "No overlapping timestamps" pairwise_summary(a, b, :delta, nothing)
+end
+
+@testset "pairwise_summary — keep missing measurements aligned by tick" begin
+    off = DataFrame(timestamp_ms = [0, 1, 2, 3], delta = [1.0, missing, 3.0, 4.0], entropy = fill(0.5, 4))
+    on = DataFrame(timestamp_ms = [0, 1, 2, 3], delta = [2.0, 4.0, 6.0, missing], entropy = fill(0.75, 4))
+    joined, summary = @test_logs pairwise_summary(off, on, :delta, :entropy)
+    @test isequal(joined.delta_on_minus_off, [1.0, missing, 3.0, missing])
+    @test summary["paired_rows"] == 4
+    @test summary["delta_samples"] == 2
+    @test summary["entropy_samples"] == 4
+    @test summary["mean_delta_on_minus_off"] == 2.0
+    @test summary["final_delta_on_minus_off"] == 3.0
+    on.delta .= missing
+    @test_throws "no complete delta pairs" pairwise_summary(off, on, :delta, nothing)
 end
 
 @testset "pairwise_summary — missing entropy values" begin
@@ -225,6 +323,7 @@ end
     @test nrow(joined) == 3
     @test summary["paired_rows"] == 3
     @test summary["mean_delta_on_minus_off"] ≈ 1.0
+    @test summary["entropy_samples"] == 2
     @test haskey(summary, "mean_entropy_on_minus_off")
     @test summary["mean_entropy_on_minus_off"] ≈ 0.3
     @test haskey(summary, "final_entropy_on_minus_off")
@@ -538,6 +637,14 @@ end
     @test deltas[1, 1] == 4.0f0
 end
 
+@testset "compute_delta_per_tick — a single tick has no feature differences" begin
+    features = [1.0 2.0]
+    @test size(compute_delta_per_tick(features, CPUBackend())) == (0, 2)
+    timestamps, deltas = compute_delta_per_tick([100], features, CPUBackend())
+    @test isempty(timestamps)
+    @test size(deltas) == (0, 2)
+end
+
 @testset "pairwise_summary — CPUBackend no-regression" begin
     off_df = DataFrame(
         timestamp_ms = [0, 100, 200],
@@ -582,6 +689,37 @@ end
     @test row["final_entropy"] == 0.4
 end
 
+@testset "Float64 summary precision" begin
+    # These differences are exact in Float64 and all vanish under Float32 rounding.
+    unit = 2.0^-30
+    off = DataFrame(timestamp_ms = [0, 1, 2], delta = fill(1.0 + unit, 3))
+    on = DataFrame(timestamp_ms = [0, 1, 2], delta = 1.0 .+ unit .* [4, 0, 2],
+                   entropy = 0.5 .+ unit .* [3, 1, 2])
+    @test Float32.(on.delta) == Float32.(off.delta)
+    run = Dict("id" => "precision", "condition" => "treatment")
+    row = summarise_run(on, run, :delta, :entropy)
+    joined, pair = pairwise_summary(off, on, :delta, nothing)
+    @test row["mean_delta"] == 1.0 + 2unit
+    @test row["max_delta"] == 1.0 + 4unit
+    @test row["mean_entropy"] == 0.5 + 2unit
+    @test joined.delta_on_minus_off == unit .* [3, -1, 1]
+    @test pair["mean_delta_on_minus_off"] == unit
+    @test pair["max_abs_delta_on_minus_off"] == 3unit
+    @test pair["final_delta_on_minus_off"] == unit
+
+    if has_cuda()
+        @test Base.get_extension(Surrogate_Viz, :CUDABackendExt) !== nothing
+        gpu_row = summarise_run(on, run, :delta, :entropy; backend=CUDABackend())
+        _, gpu_pair = pairwise_summary(off, on, :delta, nothing; backend=CUDABackend())
+        for key in ("mean_delta", "max_delta", "final_delta", "mean_entropy", "final_entropy")
+            @test isapprox(gpu_row[key], row[key]; rtol=1e-12)
+        end
+        for key in ("mean_delta_on_minus_off", "max_abs_delta_on_minus_off", "final_delta_on_minus_off")
+            @test isapprox(gpu_pair[key], pair[key]; rtol=1e-12)
+        end
+    end
+end
+
 @testset "CUDA path (if available)" begin
     if has_cuda()
         off_df = DataFrame(
@@ -597,9 +735,9 @@ end
         joined_gpu, summary_gpu = pairwise_summary(off_df, on_df, :saaq_delta_q_v15_target, nothing; backend=CUDABackend())
 
         @test summary_cpu["paired_rows"] == summary_gpu["paired_rows"]
-        @test abs(summary_cpu["mean_delta_on_minus_off"] - summary_gpu["mean_delta_on_minus_off"]) < 1e-5
-        @test abs(summary_cpu["max_abs_delta_on_minus_off"] - summary_gpu["max_abs_delta_on_minus_off"]) < 1e-5
-        @test abs(summary_cpu["final_delta_on_minus_off"] - summary_gpu["final_delta_on_minus_off"]) < 1e-5
+        @test isapprox(summary_cpu["mean_delta_on_minus_off"], summary_gpu["mean_delta_on_minus_off"]; rtol=1e-12)
+        @test summary_cpu["max_abs_delta_on_minus_off"] == summary_gpu["max_abs_delta_on_minus_off"]
+        @test summary_cpu["final_delta_on_minus_off"] == summary_gpu["final_delta_on_minus_off"]
 
         features = Float32[1 2 3 4;
                           5 6 7 8;
@@ -872,6 +1010,12 @@ end
         push!(walkers, parse(Int, m.captures[2]))
     end
     @test length(ticks) == 10000
+    @testset "math_logic walker occupancy" begin
+        @test count(==(746), walkers) == 8793  # 87.93% of the committed ticks
+        groups = classify_walkers(DataFrame(best_walker = walkers))
+        @test length(groups) == 17
+        @test [g.id for g in groups if g.role == :attractor] == [746]
+    end
     raster = prepare_path_raster(ticks, walkers, CPUBackend(); n_tick_bins=64, n_walker_bins=32, max_walker=2047)
     @test sum(raster.counts) == 10000
     overlay = prepare_spike_overlay(ticks, walkers, CPUBackend(); n_tick_bins=64, n_walker_bins=32, max_walker=2047)

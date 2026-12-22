@@ -115,8 +115,19 @@ struct WalkerGroup
     label::String      # "Attractor #129", "Explorer #1527", "Rare #42"
 end
 
+"""
+    classify_walkers(tick_data; attractor_threshold=0.05, rare_threshold=0.001)
+
+Classify each observed walker by occupancy, the fraction of all ticks where it
+is `best_walker`. By default an attractor wins at least 5% of ticks, an explorer
+wins at least 0.1% but less than 5%, and a rare walker wins less than 0.1%.
+These cutoffs are descriptive heuristics for the supplied run. Both keyword
+arguments are fractions, with `rare_threshold` the inclusive explorer cutoff.
+"""
 function classify_walkers(tick_data::DataFrame; attractor_threshold::Float64=0.05, rare_threshold::Float64=0.001)
     hasproperty(tick_data, :best_walker) || error("classify_walkers: best_walker column not found")
+    0 <= rare_threshold <= attractor_threshold <= 1 ||
+        throw(ArgumentError("expected 0 ≤ rare_threshold ≤ attractor_threshold ≤ 1"))
 
     counts = combine(groupby(tick_data, :best_walker), nrow => :count)
     total = sum(counts.count)

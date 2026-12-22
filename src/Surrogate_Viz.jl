@@ -71,6 +71,8 @@ function maybe_entropy_column(frames::Vector{DataFrame})
 end
 
 to_float64_vec(col) = Float64[Float64(v) for v in skipmissing(col)]
+
+"""Round a display timestamp to the nearest millisecond (ties to even). Pairing uses the original values."""
 to_int_ms(v) = Int(round(Float64(v)))
 
 # Grok Build 0.1 model: re-export the pure-Julia CUDA visual kernels used by
@@ -80,10 +82,43 @@ to_int_ms(v) = Int(round(Float64(v)))
 export walker_density_bins_and_counts  # CUDA-backed when CUDA is installed and functional
 export prepare_path_raster, prepare_spike_overlay, is_finite_visual
 
+function _validate_summary_input(df, delta_col, entropy_col, source)
+    for col in (:timestamp_ms, delta_col, entropy_col)
+        col === nothing && continue
+        for (i, value) in enumerate(df[!, col])
+            col !== :timestamp_ms && ismissing(value) && continue
+            value isa Real && isfinite(Float64(value)) ||
+                error("$source: expected a finite value in $col at row $i, got $value")
+        end
+    end
+    allunique(df.timestamp_ms) || error("$source: duplicate timestamp_ms values")
+end
+
+# Finite inputs can still overflow a sum or an on-minus-off difference.
+function _checked_summary(summary, source)
+    for (name, value) in summary
+        value isa AbstractFloat && !isfinite(value) &&
+            error("$source: non-finite $name from finite inputs")
+    end
+    return summary
+end
+
+"""
+    summarise_run(df, run, delta_col, entropy_col; backend=CPUBackend())
+
+Summarise a time-ordered run with unique timestamps. `rows` counts all input
+ticks. `delta_samples` and `entropy_samples` count the non-missing values used
+for each mean, and each final value is the last available sample of that metric.
+Delta requires at least one sample. Absent or entirely missing entropy has zero
+samples and missing statistics. Both backends use Float64 and reject non-finite
+inputs before reduction.
+"""
 function summarise_run(df::DataFrame, run::Dict{String,<:Any}, delta_col::Symbol, entropy_col::Union{Nothing,Symbol};
     backend::ComputeBackend=CPUBackend())
     nrow(df) > 0 || error("summarise_run: empty DataFrame for run id=$(run["id"]) condition=$(run["condition"])")
 
+    source = "summarise_run: run $(run["id"])"
+    _validate_summary_input(df, delta_col, entropy_col, source)
     delta_values = to_float64_vec(df[!, delta_col])
     isempty(delta_values) && error("summarise_run: column $(delta_col) is empty after dropping missing values for run $(run["id"])")
 
@@ -94,6 +129,8 @@ function summarise_run(df::DataFrame, run::Dict{String,<:Any}, delta_col::Symbol
         "run_id" => run["id"],
         "condition" => run["condition"],
         "rows" => nrow(df),
+        "delta_samples" => length(delta_values),
+        "entropy_samples" => entropy_values === nothing ? 0 : length(entropy_values),
         "first_ms" => to_int_ms(first(df[!, :timestamp_ms])),
         "last_ms" => to_int_ms(last(df[!, :timestamp_ms])),
         "mean_delta" => stats.mean_delta,
@@ -104,31 +141,58 @@ function summarise_run(df::DataFrame, run::Dict{String,<:Any}, delta_col::Symbol
     row["mean_entropy"] = stats.mean_entropy
     row["final_entropy"] = stats.final_entropy
 
-    return row
+    return _checked_summary(row, source)
 end
 
+function _paired_difference(on, off)
+    (ismissing(on) || ismissing(off)) && return missing
+    return Float64(on) - Float64(off)
+end
+
+"""
+    pairwise_summary(off_df, on_df, delta_col, entropy_col; backend=CPUBackend())
+
+Join on exact, unique `timestamp_ms` keys and return pairs in time order.
+Warn once for partial overlap, reporting `unmatched_off` and `unmatched_on`.
+`paired_rows` counts shared timestamps. Each metric uses only pairs with both
+measurements present and reports its own sample count. No overlap or no usable
+delta pairs is an error.
+"""
 function pairwise_summary(off_df::DataFrame, on_df::DataFrame, delta_col::Symbol, entropy_col::Union{Nothing,Symbol};
     backend::ComputeBackend=CPUBackend())
+    _validate_summary_input(off_df, delta_col, entropy_col, "pairwise_summary: off")
+    _validate_summary_input(on_df, delta_col, entropy_col, "pairwise_summary: on")
     joined = innerjoin(
         select(off_df, :timestamp_ms, delta_col => :delta_off, (entropy_col === nothing ? [] : [entropy_col => :entropy_off])...),
         select(on_df, :timestamp_ms, delta_col => :delta_on, (entropy_col === nothing ? [] : [entropy_col => :entropy_on])...),
         on=:timestamp_ms,
     )
 
-    nrow(joined) > 0 || error("No overlapping timestamps between the provided runs")
-    joined.delta_on_minus_off = joined.delta_on .- joined.delta_off
+    paired_rows = nrow(joined)
+    unmatched_off = nrow(off_df) - paired_rows
+    unmatched_on = nrow(on_df) - paired_rows
+    paired_rows > 0 || error("No overlapping timestamps between the provided runs (off=$unmatched_off, on=$unmatched_on)")
 
-    delta_stats = compute_pairwise_deltas(joined.delta_off, joined.delta_on, backend)
+    sort!(joined, :timestamp_ms)
+    joined.delta_on_minus_off = _paired_difference.(joined.delta_on, joined.delta_off)
+    usable = any(ismissing, joined.delta_on_minus_off) ? dropmissing(joined, [:delta_off, :delta_on]) : joined
+    nrow(usable) > 0 || error("pairwise_summary: no complete delta pairs for $delta_col")
+
+    delta_stats = compute_pairwise_deltas(usable.delta_off, usable.delta_on, backend)
     summary = Dict{String,Any}(
-        "paired_rows" => nrow(joined),
+        "paired_rows" => paired_rows,
+        "unmatched_off" => unmatched_off,
+        "unmatched_on" => unmatched_on,
+        "delta_samples" => nrow(usable),
         "mean_delta_on_minus_off" => delta_stats.mean_delta,
         "max_abs_delta_on_minus_off" => delta_stats.max_abs_delta,
         "final_delta_on_minus_off" => delta_stats.final_delta,
     )
 
     if entropy_col !== nothing
-        joined.entropy_on_minus_off = joined.entropy_on .- joined.entropy_off
+        joined.entropy_on_minus_off = _paired_difference.(joined.entropy_on, joined.entropy_off)
         emv = to_float64_vec(joined.entropy_on_minus_off)
+        summary["entropy_samples"] = length(emv)
         if isempty(emv)
             summary["mean_entropy_on_minus_off"] = missing
             summary["final_entropy_on_minus_off"] = missing
@@ -138,6 +202,10 @@ function pairwise_summary(off_df::DataFrame, on_df::DataFrame, delta_col::Symbol
         end
     end
 
+    _checked_summary(summary, "pairwise_summary")
+    if unmatched_off > 0 || unmatched_on > 0
+        @warn "pairwise_summary: unmatched timestamps (off=$unmatched_off, on=$unmatched_on, paired=$paired_rows)"
+    end
     return joined, summary
 end
 

@@ -5,7 +5,8 @@ function compute_pairwise_deltas(
     on_col::AbstractVector,
     ::CPUBackend
 )
-    deltas = on_col .- off_col
+    # Match the precision of the joined differences even for integer or Float32 input.
+    deltas = Float64.(on_col) .- Float64.(off_col)
     return (
         mean_delta = Statistics.mean(deltas),
         max_abs_delta = maximum(abs.(deltas)),
@@ -39,6 +40,17 @@ function compute_run_stats(
     )
 end
 
+"""
+    compute_delta_per_tick([timestamps,] features, backend)
+
+Experimental first differences between adjacent feature rows. With timestamps,
+each difference is aligned to the later row. A single row yields a zero-row
+matrix with the original column count and, if requested, an empty time vector.
+The CPU uses the input arithmetic and the CUDA kernel uses Float32.
+
+SAAQ ΔQ is logged separately by the simulator. The comparison plots read its
+target column directly and do not derive ΔQ from these feature differences.
+"""
 function compute_delta_per_tick(
     features::AbstractMatrix,
     ::CPUBackend

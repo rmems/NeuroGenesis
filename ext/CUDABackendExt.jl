@@ -6,32 +6,30 @@ import Surrogate_Viz: CPUBackend, CUDABackend, _plain_walker_histogram, _plain_p
     _plain_spike_overlay, _visual_floats, _raster_geometry, compute_delta_per_tick,
     compute_pairwise_deltas, compute_run_stats, has_cuda
 
+# CUDA.cu narrows floating-point arrays to Float32. Keep the statistics in
+# Float64 from upload through reduction so small on/off differences survive.
 function _compute_pairwise_deltas_cuda(off_col::AbstractVector, on_col::AbstractVector)
-    off_host = Float32.(collect(off_col))
-    on_host = Float32.(collect(on_col))
-    off_gpu = CUDA.cu(off_host)
-    on_gpu = CUDA.cu(on_host)
+    off_gpu = CUDA.CuArray{Float64}(off_col)
+    on_gpu = CUDA.CuArray{Float64}(on_col)
     deltas_gpu = on_gpu .- off_gpu
 
     return (
-        mean_delta = Float64(mean(deltas_gpu)),
-        max_abs_delta = Float64(maximum(abs.(deltas_gpu))),
-        final_delta = Float64(last(on_host) - last(off_host)),
+        mean_delta = mean(deltas_gpu),
+        max_abs_delta = maximum(abs.(deltas_gpu)),
+        final_delta = Float64(last(on_col)) - Float64(last(off_col)),
     )
 end
 
 function _compute_run_stats_cuda(delta_values::AbstractVector, entropy_values::Union{Nothing,AbstractVector})
-    delta_host = Float32.(collect(delta_values))
-    deltas_gpu = CUDA.cu(delta_host)
-    mean_delta = Float64(mean(deltas_gpu))
-    max_delta = Float64(maximum(deltas_gpu))
-    final_delta = Float64(last(delta_host))
+    deltas_gpu = CUDA.CuArray{Float64}(delta_values)
+    mean_delta = mean(deltas_gpu)
+    max_delta = maximum(deltas_gpu)
+    final_delta = Float64(last(delta_values))
 
     if entropy_values !== nothing && !isempty(entropy_values)
-        entropy_host = Float32.(collect(entropy_values))
-        ent_gpu = CUDA.cu(entropy_host)
-        mean_entropy = Float64(mean(ent_gpu))
-        final_entropy = Float64(last(entropy_host))
+        ent_gpu = CUDA.CuArray{Float64}(entropy_values)
+        mean_entropy = mean(ent_gpu)
+        final_entropy = Float64(last(entropy_values))
     else
         mean_entropy = missing
         final_entropy = missing
