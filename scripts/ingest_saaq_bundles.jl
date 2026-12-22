@@ -56,7 +56,8 @@ function main(args=ARGS)
 
     CSV.write(runs_path, runs_df)
     CSV.write(metrics_path, metrics_df)
-    CSV.write(warnings_path, warnings_df)
+    # A standalone carriage return in a warning otherwise starts a new CSV row.
+    CSV.write(warnings_path, warnings_df; quotestrings=true)
 
     println("✓ Ingested $(nrow(runs_df)) runs")
     println("  runs_table.csv:     $(runs_path)")

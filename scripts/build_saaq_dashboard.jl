@@ -355,7 +355,8 @@ function build_dashboard_html(runs_df, metrics_df, warnings_df; date_label, heat
             write(buf, "<tr>")
             write(buf, "<td><code>$(html_escape(row.run_id))</code></td>")
             for value in (row.warning_category, row.warning_message, row.severity, get(row, :tensor_name, missing))
-                write(buf, "<td>$(html_escape(coalesce(value, "—")))</td>")
+                text = coalesce(value, "")
+                write(buf, "<td>$(html_escape(isempty(text) ? "—" : text))</td>")
             end
             write(buf, "</tr>\n")
         end

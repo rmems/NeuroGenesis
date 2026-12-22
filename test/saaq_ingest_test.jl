@@ -49,7 +49,10 @@ end
             {"run_id":"001","run_dir":"fixture","model_family":"example",
              "condition":"sviz_english_snn","telemetry_source":"synthetic_fallback"}
             """)
-        write(joinpath(input, "warnings.jsonl"), """{"message":"0123"}""")
+        write(joinpath(input, "warnings.jsonl"), """
+            {"message":"0123"}
+            {"message":"first\\rsecond","tensor_name":"layer.2"}
+            """)
         redirect_stdout(devnull) do
             Ingest.main(["--strict", input, tables])
             Dashboard.main([tables, reports])
@@ -57,10 +60,25 @@ end
         report = only(readdir(reports; join=true))
         html = read(joinpath(report, "dashboard.html"), String)
         md = read(joinpath(report, "summary.md"), String)
-        @test occursin(r"<code>001</code>.*class='col-warn'>1</td>", html)
+        @test occursin(r"<code>001</code>.*class='col-warn'>2</td>", html)
         @test occursin("<td>—</td><td>0123</td>", html)
+        @test occursin("<td>first\rsecond</td><td>info</td><td>layer.2</td>", html)
+        @test occursin("| `first second` | `info` | `layer.2` |", md)
         @test occursin("<td>example</td><td>synthetic_fallback</td>", html)
         @test occursin("| `001` | `—` | `0123` | `info` |", md)
+    end
+end
+
+@testset "An existing warning path must be a file" begin
+    mktempdir() do dir
+        cp(joinpath(BUNDLES, "missing_optional", "run_manifest.json"), joinpath(dir, "run_manifest.json"))
+        sidecar = mkdir(joinpath(dir, "warnings.jsonl"))
+        valid, errors = SV.validate_saaq_bundle(dir)
+        @test !valid && occursin(sidecar, only(errors))
+        @test_throws sidecar SV.load_saaq_bundle(dir)
+        @test_logs (:warn,) match_mode=:any begin
+            @test_throws ["1 of 1", "strict=true"] SV.normalize_bundles_dir(dir; strict=true)
+        end
     end
 end
 

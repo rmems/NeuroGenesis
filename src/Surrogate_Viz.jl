@@ -289,7 +289,8 @@ is_measured_telemetry(telemetry_source::Union{Nothing,Missing,AbstractString}) =
 
 function _load_saaq_warnings(path::AbstractString)
     warnings = RunWarning[]
-    isfile(path) || return warnings
+    (ispath(path) || islink(path)) || return warnings
+    isfile(path) || error("Expected a regular warning file at $path")
 
     open(path) do io
         for (line_no, line) in enumerate(eachline(io))
