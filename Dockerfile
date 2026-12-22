@@ -1,3 +1,4 @@
+# syntax=docker/dockerfile:1.14
 # Dockerfile
 # Grok Build 0.1 model: root Dockerfile for reproducible GPU workflows with
 # NVIDIA CUDA + Julia 1.12. This follows the (read-only) corinth-canal
