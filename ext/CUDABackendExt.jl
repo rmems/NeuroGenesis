@@ -8,15 +8,13 @@ import Surrogate_Viz: CPUBackend, CUDABackend, _plain_walker_histogram, _plain_p
 
 # CUDA.cu narrows floating-point arrays to Float32. Keep the statistics in
 # Float64 from upload through reduction so small on/off differences survive.
-function _compute_pairwise_deltas_cuda(off_col::AbstractVector, on_col::AbstractVector)
-    off_gpu = CUDA.CuArray{Float64}(off_col)
-    on_gpu = CUDA.CuArray{Float64}(on_col)
-    deltas_gpu = on_gpu .- off_gpu
+function _compute_pairwise_deltas_cuda(deltas::AbstractVector)
+    deltas_gpu = CUDA.CuArray{Float64}(deltas)
 
     return (
         mean_delta = mean(deltas_gpu),
         max_abs_delta = maximum(abs.(deltas_gpu)),
-        final_delta = Float64(last(on_col)) - Float64(last(off_col)),
+        final_delta = last(deltas),
     )
 end
 

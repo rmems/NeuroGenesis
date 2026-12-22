@@ -691,6 +691,18 @@ end
     @test row["final_entropy"] == 0.4
 end
 
+@testset "Integer pair differences survive Float64 rounding" begin
+    off = DataFrame(timestamp_ms=[1], delta=[Int64(2)^53], entropy=[typemax(UInt64)])
+    on = DataFrame(timestamp_ms=[1], delta=[Int64(2)^53 + 1], entropy=[typemax(UInt64) - UInt64(1)])
+    for backend in (CPUBackend(), CUDABackend())
+        backend isa CUDABackend && !has_cuda() && continue
+        joined, pair = pairwise_summary(off, on, :delta, :entropy; backend)
+        @test only(joined.delta_on_minus_off) == 1.0
+        @test pair["mean_delta_on_minus_off"] == pair["max_abs_delta_on_minus_off"] == pair["final_delta_on_minus_off"] == 1.0
+        @test only(joined.entropy_on_minus_off) == pair["final_entropy_on_minus_off"] == -1.0
+    end
+end
+
 @testset "Float64 summary precision" begin
     # These differences are exact in Float64 and all vanish under Float32 rounding.
     unit = 2.0^-30

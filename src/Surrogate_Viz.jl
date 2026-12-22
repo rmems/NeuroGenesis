@@ -145,6 +145,11 @@ function summarise_run(df::DataFrame, run::Dict{String,<:Any}, delta_col::Symbol
     return _checked_summary(row, source)
 end
 
+# Widen before subtracting, including unsigned counters that can decrease.
+_wide_sample(value::Integer) = signed(widen(value))
+_wide_sample(value::Bool) = Int(value)
+_paired_difference(on::Integer, off::Integer) = Float64(_wide_sample(on) - _wide_sample(off))
+
 function _paired_difference(on, off)
     (ismissing(on) || ismissing(off)) && return missing
     return Float64(on) - Float64(off)
@@ -176,15 +181,15 @@ function pairwise_summary(off_df::DataFrame, on_df::DataFrame, delta_col::Symbol
 
     sort!(joined, :timestamp_ms)
     joined.delta_on_minus_off = _paired_difference.(joined.delta_on, joined.delta_off)
-    usable = any(ismissing, joined.delta_on_minus_off) ? dropmissing(joined, [:delta_off, :delta_on]) : joined
-    nrow(usable) > 0 || error("pairwise_summary: no complete delta pairs for $delta_col")
+    deltas = to_float64_vec(joined.delta_on_minus_off)
+    isempty(deltas) && error("pairwise_summary: no complete delta pairs for $delta_col")
 
-    delta_stats = compute_pairwise_deltas(usable.delta_off, usable.delta_on, backend)
+    delta_stats = compute_pairwise_deltas(deltas, backend)
     summary = Dict{String,Any}(
         "paired_rows" => paired_rows,
         "unmatched_off" => unmatched_off,
         "unmatched_on" => unmatched_on,
-        "delta_samples" => nrow(usable),
+        "delta_samples" => length(deltas),
         "mean_delta_on_minus_off" => delta_stats.mean_delta,
         "max_abs_delta_on_minus_off" => delta_stats.max_abs_delta,
         "final_delta_on_minus_off" => delta_stats.final_delta,
