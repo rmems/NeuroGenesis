@@ -119,6 +119,15 @@ function check_validation_dashboard(m)
         @test isequal(bounded.gpu_temp_c, [55.0, missing])
 
         latent_path = joinpath(dir, "latent.csv")
+        for bad_time in ("NA", "", "Inf", "NaN")
+            write(latent_path, """
+                timestamp_ms,avg_pop_firing_rate_hz,routing_entropy,saaq_delta_q_target
+                2,10,0.8,0.2
+                10,12,0.7,0.1
+                $bad_time,11,0.9,0.3
+                """)
+            @test_throws ["finite numeric timestamp_ms", latent_path] m.load_latent_data(latent_path)
+        end
         write(latent_path, """
             timestamp_ms,avg_pop_firing_rate_hz,routing_entropy,saaq_delta_q_target,saaq_delta_q_v15_target,gpu_temp_c
             100.5,10,0.8,9,0.2,55

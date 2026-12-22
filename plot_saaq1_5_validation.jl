@@ -78,6 +78,8 @@ function load_latent_data(path::AbstractString)
     absent = setdiff(required, propertynames(df))
     isempty(absent) || error("Missing required latent columns in $(path): $(join(absent, ", "))")
     nrow(df) > 0 || error("No latent rows found in $(path)")
+    all(t -> t isa Real && !(t isa Bool) && isfinite(t), df.timestamp_ms) ||
+        error("Expected finite numeric timestamp_ms values in $path")
 
     # A single non-numeric token can make CSV infer strings for a whole sensor.
     for channel in HARDWARE_CHANNELS
