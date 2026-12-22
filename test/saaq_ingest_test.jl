@@ -105,6 +105,32 @@ end
     end
 end
 
+@testset "Reject incomplete manifests before run ID deduplication" begin
+    mktempdir() do dir
+        input = mkpath(joinpath(dir, "input"))
+        output = joinpath(dir, "reports")
+        cp(joinpath(BUNDLES, "missing_optional"), joinpath(input, "good"))
+        for (name, manifest, key) in (
+            ("no_id", """{"run_dir":"a"}""", "run_id"),
+            ("blank_id", """{"run_id":"  ","run_dir":"b"}""", "run_id"),
+            ("no_dir", """{"run_id":"c"}""", "run_dir"),
+        )
+            path = mkpath(joinpath(input, name))
+            write(joinpath(path, "run_manifest.json"), manifest)
+            valid, errors = SV.validate_saaq_bundle(path)
+            @test !valid && occursin(key, only(errors))
+            @test_throws key SV.load_saaq_bundle(path)
+        end
+
+        runs, _, _ = @test_logs (:warn, r"normalize_bundles_dir: 3 of 4") match_mode=:any SV.normalize_bundles_dir(input)
+        @test only(runs.run_id) == "test_missing_optional_20260528T120003"
+        @test_logs (:warn,) match_mode=:any begin
+            @test_throws ["3 of 4", "no_id", "blank_id", "no_dir", "strict=true"] Ingest.main(["--strict", input, output])
+        end
+        @test !ispath(output)
+    end
+end
+
 @testset "Profile heatmap keeps provenance separate" begin
     model = first(SV.KNOWN_MODEL_SLUGS)
     runs = DataFrame(

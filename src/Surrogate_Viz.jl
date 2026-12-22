@@ -311,6 +311,18 @@ function _load_saaq_warnings(path::AbstractString)
     return warnings
 end
 
+function _manifest_errors(raw)
+    errors = String[]
+    for key in ("run_id", "run_dir")
+        if !haskey(raw, key)
+            push!(errors, "run_manifest.json missing required field: $key")
+        elseif !(raw[key] isa AbstractString) || isempty(strip(raw[key]))
+            push!(errors, "run_manifest.json expected a nonempty string for $key")
+        end
+    end
+    return errors
+end
+
 function load_saaq_bundle(path::AbstractString)::SaaqBundle
     manifest_path = joinpath(path, "run_manifest.json")
     summary_path = joinpath(path, "summary.json")
@@ -320,6 +332,8 @@ function load_saaq_bundle(path::AbstractString)::SaaqBundle
     end
 
     raw_manifest = parse(read(manifest_path, String))
+    errors = _manifest_errors(raw_manifest)
+    isempty(errors) || error("Bundle validation failed at $path: $(join(errors, ", "))")
 
     extra_manifest = Dict{String,Any}()
     for (k, v) in raw_manifest
@@ -331,7 +345,7 @@ function load_saaq_bundle(path::AbstractString)::SaaqBundle
     run_status = _status_from_validation(validation_status, run_error)
 
     manifest = RunManifest(
-        run_id=get(raw_manifest, "run_id", ""),
+        run_id=raw_manifest["run_id"],
         run_status=run_status,
         model_family=get(raw_manifest, "model_family", ""),
         model_slug=get(raw_manifest, "model_slug", ""),
@@ -389,12 +403,7 @@ function validate_saaq_bundle(path::AbstractString)::Tuple{Bool,Vector{String}}
     end
     try
         raw = parse(read(manifest_path, String))
-        if !haskey(raw, "run_id")
-            push!(errors, "run_manifest.json missing required field: run_id")
-        end
-        if !haskey(raw, "run_dir")
-            push!(errors, "run_manifest.json missing required field: run_dir")
-        end
+        append!(errors, _manifest_errors(raw))
     catch e
         push!(errors, "run_manifest.json is not valid JSON: $(e)")
     end
