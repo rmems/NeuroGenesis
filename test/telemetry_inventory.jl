@@ -18,7 +18,9 @@ using .TelemetryInventory: ROOT, INVENTORY_PATH, quarantine_index, discovery_inp
             @testset "$(file["path"])" begin
                 @test file["status"] == "quarantined"
                 @test_throws "quarantined" discovery_input(path)
-                lf = replace(read(path, String), "\r\n" => "\n")
+                raw = read(path)
+                @test bytes2hex(sha256(raw)) in (file["sha256"], file["sha256_alt_eol"])
+                lf = replace(String(raw), "\r\n" => "\n")
                 crlf = replace(lf, "\n" => "\r\n")
                 @test file["git_eol"] in ("LF", "CRLF")
                 original, alternate = file["git_eol"] == "LF" ? (lf, crlf) : (crlf, lf)
