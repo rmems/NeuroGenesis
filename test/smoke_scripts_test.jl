@@ -122,6 +122,16 @@ function check_validation_dashboard(m)
         @test fig[6][1][:x] == mixed.tick
         @test isequal(fig[6][1][:y], [NaN, 60.0])
 
+        # A single target between gaps has no line segment to draw.
+        sparse = m.DataFrame(
+            timestamp_ms = [1, 3, 8], avg_pop_firing_rate_hz = [10, 12, 13],
+            routing_entropy = [0.7, 0.8, 0.9], saaq_delta_q_target = [missing, 0.2, missing],
+        )
+        target = m.build_dashboard(sparse, mixed)[1][1]
+        @test target[:x] == [1, 3, 8]
+        @test isequal(target[:y], [NaN, 0.2, NaN])
+        @test target[:markershape] == :circle
+
         # A present but empty v1.5 target must not silently display the older target.
         dual.saaq_delta_q_v15_target = [missing, missing]
         @test_throws ErrorException m.build_dashboard(dual, mixed)

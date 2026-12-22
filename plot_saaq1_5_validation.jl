@@ -139,6 +139,7 @@ function build_dashboard(latent_df::DataFrame, tick_df::DataFrame)
             xlabel = SV.pretty_column(:timestamp_ms), xformatter = :plain,
             ylabel = SV.pretty_column(column), title = heading,
             color, lw = 2, legend = false,
+            marker = column == delta ? :circle : :none, markersize = 2, markerstrokewidth = 0,
         )
     end
 
