@@ -2,6 +2,7 @@
 # without loading the plotting or regression packages.
 module TelemetryInventory
 
+using CodecZlib: GzipDecompressor
 using SHA: sha256
 using TOML: parsefile
 
@@ -30,8 +31,20 @@ function quarantine_index(path::AbstractString = INVENTORY_PATH)
     return index
 end
 
+# CSV.jl also recognizes gzip by magic bytes. Match the decoded data, and
+# prevent a second layer of automatic decoding after the digest check.
+is_gzip(bytes) = length(bytes) >= 2 && bytes[1] == 0x1f && bytes[2] == 0x8b
+
+function telemetry_bytes(path::AbstractString)
+    bytes = read(path)
+    is_gzip(bytes) || return bytes
+    payload = transcode(GzipDecompressor, bytes)
+    is_gzip(payload) && throw(ArgumentError("Nested gzip input is unsupported: $path"))
+    return payload
+end
+
 """Identify a historical snapshot by digest or reserved location, including renamed copies."""
-function historical_source(path::AbstractString, bytes=read(path))
+function historical_source(path::AbstractString, bytes=telemetry_bytes(path))
     index = quarantine_index()
     matched = get(index, bytes2hex(sha256(bytes)), nothing)
     matched === nothing || return matched
@@ -46,7 +59,7 @@ Return the exact bytes checked for discovery. A non-match says nothing about
 the input's provenance, rights or eligibility for training.
 """
 function discovery_input(path::AbstractString)
-    bytes = read(path)
+    bytes = telemetry_bytes(path)
     original = historical_source(path, bytes)
     original === nothing ||
         throw(ArgumentError("$path is quarantined historical data ($original). See data/README.md."))
