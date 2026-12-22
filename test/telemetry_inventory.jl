@@ -2,6 +2,7 @@ module TelemetryInventoryTests
 
 using Test
 using SHA: sha256
+using CodecZlib: GzipCompressor
 using TOML
 
 include("../src/telemetry_inventory.jl")
@@ -32,6 +33,21 @@ using .TelemetryInventory: ROOT, INVENTORY_PATH, quarantine_index, discovery_inp
                 end
             end
         end
+    end
+end
+
+@testset "Check gzip payloads before CSV decoding" begin
+    mktempdir() do dir
+        path = joinpath(dir, "renamed.csv")
+        snapshot = read(joinpath(ROOT, "data", "snn_latent_telemetry.csv"))
+        write(path, transcode(GzipCompressor, snapshot))
+        @test_throws "quarantined" discovery_input(path)
+        independent = Vector{UInt8}(codeunits("value\n1\n"))
+        compressed = transcode(GzipCompressor, independent)
+        write(path, compressed)
+        @test discovery_input(path) == independent
+        write(path, transcode(GzipCompressor, compressed))
+        @test_throws "Nested gzip" discovery_input(path)
     end
 end
 

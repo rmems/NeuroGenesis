@@ -66,7 +66,8 @@ blocked = TelemetryInventory.quarantine_index()  # lowercase SHA-256 => original
 ```
 
 Check both digests before using an input. The [discovery drivers](../README.md#discovery-drivers)
-reject matching bytes under any name and reserve the original paths. A different
+reject matching bytes under any name and reserve the original paths. Gzip inputs
+are checked after decompression. Nested compression is refused. A different
 digest cannot establish provenance. Crops, joins and other transformations need
 independent lineage checks.
 
