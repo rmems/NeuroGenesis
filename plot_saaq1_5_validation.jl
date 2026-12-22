@@ -13,6 +13,7 @@ import Dates
 import Random
 import Surrogate_Viz
 const SV = Surrogate_Viz
+include(joinpath(@__DIR__, "src", "telemetry_inventory.jl"))
 
 const HARDWARE_CHANNELS = (:gpu_temp_c, :gpu_power_w, :cpu_tctl_c, :cpu_package_power_w)
 const TICK_PATTERN = r"""
@@ -71,13 +72,16 @@ end
 output_path() = length(ARGS) >= 3 ? ARGS[3] : default_dashboard_path()
 
 function load_latent_data(path::AbstractString)
-    df = CSV.read(path, DataFrame)
+    bytes = read(path)
+    historical = TelemetryInventory.historical_source(path, bytes)
+    df = CSV.read(bytes, DataFrame)
     required = [:timestamp_ms, :avg_pop_firing_rate_hz, :routing_entropy]
     absent = setdiff(required, propertynames(df))
     isempty(absent) || error("Missing required latent columns in $(path): $(join(absent, ", "))")
     nrow(df) > 0 || error("No latent rows found in $(path)")
 
     sort!(df, :timestamp_ms)
+    metadata!(df, "historical_source", historical; style=:note)
     return df
 end
 
@@ -87,7 +91,9 @@ function load_tick_data(path::AbstractString)
     elapsed_us = Int[]
     hardware = NamedTuple{HARDWARE_CHANNELS}(Union{Missing,Float64}[] for _ in HARDWARE_CHANNELS)
 
-    for line in eachline(path)
+    bytes = read(path)
+    historical = TelemetryInventory.historical_source(path, bytes)
+    for line in eachline(IOBuffer(bytes))
         m = match(TICK_PATTERN, strip(line))
         m === nothing && continue
 
@@ -101,13 +107,17 @@ function load_tick_data(path::AbstractString)
     end
 
     isempty(ticks) && error("No tick data found in $(path).")
-    return DataFrame(; tick = ticks, best_walker = best_walkers, elapsed_us, hardware...)
+    df = DataFrame(; tick = ticks, best_walker = best_walkers, elapsed_us, hardware...)
+    metadata!(df, "historical_source", historical; style=:note)
+    return df
 end
 
 function build_dashboard(latent_df::DataFrame, tick_df::DataFrame)
     delta = SV.detect_delta_column([latent_df])
     any(SV.is_finite_visual, latent_df[!, delta]) || error("No finite values in $(delta)")
-    title = delta == :saaq_delta_q_v15_target ? "SAAQ 1.5 Validation" : "SAAQ Validation"
+    series = delta == :saaq_delta_q_v15_target ? "SAAQ 1.5" : "SAAQ"
+    historical = any(df -> !isnothing(metadata(df, "historical_source", nothing)), (latent_df, tick_df))
+    title = historical ? "$series — Quarantined historical telemetry" : "$series Validation"
 
     function latent_panel(column, heading, color)
         plot(

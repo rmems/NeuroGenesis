@@ -71,6 +71,8 @@ function check_validation_dashboard(m)
     @test fig[1][1][:y] == latent.saaq_delta_q_target
     @test fig[1][:yaxis][:guide] == m.SV.pretty_column(:saaq_delta_q_target)
     @test !occursin("1.5", fig[1][:title])
+    @test occursin("Quarantined", fig[1][:title])
+    @test !occursin("Validation", fig[1][:title])
     for i in 1:3
         @test fig[i][1][:x] == latent.timestamp_ms
         @test fig[i][:xaxis][:guide] == m.SV.pretty_column(:timestamp_ms)
@@ -101,7 +103,8 @@ function check_validation_dashboard(m)
         dual = m.load_latent_data(latent_path)
         fig = m.build_dashboard(dual, mixed)
         @test fig[1][:yaxis][:guide] == m.SV.pretty_column(:saaq_delta_q_v15_target)
-        @test occursin("1.5", fig[1][:title])
+        @test occursin("1.5 Validation", fig[1][:title])
+        @test occursin("Quarantined", m.build_dashboard(dual, ticks)[1][:title])
         @test fig[1][1][:x] == [100.1, 100.5]
         @test fig[1][1][:y] == [0.1, 0.2]
         @test fig[5][1][:x] == dual.timestamp_ms
