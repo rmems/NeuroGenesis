@@ -188,7 +188,11 @@ Base.@kwdef struct RunWarning
     category::String = ""
     message::String = ""
     tensor_name::Union{String,Nothing} = nothing
+    severity::String = "info"
 end
+
+# Preserve the original positional constructor and its normalized severity.
+RunWarning(category, message, tensor_name) = RunWarning(; category, message, tensor_name)
 
 Base.@kwdef struct SaaqBundle
     manifest::RunManifest
@@ -283,6 +287,30 @@ unrecognised sources are all false.
 is_measured_telemetry(telemetry_source::Union{Nothing,Missing,AbstractString}) =
     telemetry_provenance(telemetry_source) == "measured"
 
+function _load_saaq_warnings(path::AbstractString)
+    warnings = RunWarning[]
+    isfile(path) || return warnings
+
+    open(path) do io
+        for (line_no, line) in enumerate(eachline(io))
+            isempty(strip(line)) && continue
+            try
+                raw = parse(line)
+                push!(warnings, RunWarning(
+                    category=get(raw, "category", ""),
+                    message=raw["message"],
+                    tensor_name=get(raw, "tensor_name", nothing),
+                    severity=get(raw, "severity", "info"),
+                ))
+            catch err
+                err isa InterruptException && rethrow()
+                error("Invalid warning at $(path):$(line_no): $(sprint(showerror, err))")
+            end
+        end
+    end
+    return warnings
+end
+
 function load_saaq_bundle(path::AbstractString)::SaaqBundle
     manifest_path = joinpath(path, "run_manifest.json")
     summary_path = joinpath(path, "summary.json")
@@ -326,7 +354,7 @@ function load_saaq_bundle(path::AbstractString)::SaaqBundle
     )
 
     metrics = RunMetrics()
-    warnings = RunWarning[]
+    warnings = _load_saaq_warnings(joinpath(path, "warnings.jsonl"))
 
     if isfile(summary_path)
         raw_summary = parse(read(summary_path, String))

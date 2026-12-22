@@ -505,8 +505,10 @@ end
 
     @test nrow(metrics_df) > 0
 
-    @test nrow(warnings_df) == 0
+    @test nrow(warnings_df) == 1
 end
+
+include("saaq_ingest_test.jl")
 
 @testset "ComputeBackend types" begin
     @test Surrogate_Viz.CPUBackend() isa Surrogate_Viz.ComputeBackend
