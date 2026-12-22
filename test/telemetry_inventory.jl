@@ -36,6 +36,16 @@ using .TelemetryInventory: ROOT, INVENTORY_PATH, quarantine_index, discovery_inp
     end
 end
 
+module Importer
+include("../import_corinth_runs.jl")
+end
+
+@testset "Imports leave the tracked historical index intact" begin
+    original = "data/corinth_runs/imported_runs_index.csv"
+    @test Importer.INDEX_PATH == joinpath(ROOT, "data", "corinth_runs", "imported_runs_index.local.csv")
+    @test historical_source(joinpath(ROOT, original), codeunits("id,source_run_dir\n")) == original
+end
+
 @testset "Check gzip payloads before CSV decoding" begin
     mktempdir() do dir
         path = joinpath(dir, "renamed.csv")

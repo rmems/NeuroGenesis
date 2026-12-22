@@ -76,5 +76,5 @@ independent lineage checks.
 There is no verified recipe for regenerating the four traces. For new data, record
 the producer and revision, command, host, clock, units, parent hashes, rights
 and split assignments. [Importing selected runs](../README.md#importing-corinth-canal-runs)
-writes a **new** index with additional path columns and overwrites the local
-index. Keep the historical Git snapshot intact.
+writes an ignored `corinth_runs/imported_runs_index.local.csv` with additional
+path columns. The tracked `imported_runs_index.csv` stays intact.

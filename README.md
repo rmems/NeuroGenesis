@@ -102,7 +102,8 @@ Surrogate_Viz.jl/
 │   ├── english_snn_tick_telemetry.txt
 │   ├── math_logic_tick_telemetry.txt
 │   └── corinth_runs/
-│       └── imported_runs_index.csv  # Tracked snapshot, run directories ignored
+│       ├── imported_runs_index.csv        # Tracked historical snapshot
+│       └── imported_runs_index.local.csv  # Generated locally, gitignored
 ├── outputs/                      # (gitignored) generated dashboards + SR results
 │   # Cleaned per GH#40 / MET-115 (Grok Build 0.1 model): GGUF-style dupe
 │   # placeholder folders removed (they contained only .gitkeep). Results now
@@ -377,7 +378,8 @@ with:
 julia import_corinth_runs.jl
 ```
 
-Imports prefer symlinks for the three source files
+Imports write `data/corinth_runs/imported_runs_index.local.csv` and leave the
+historical `imported_runs_index.csv` intact. They prefer symlinks for the three source files
 (`latent_telemetry.csv`, `tick_telemetry.txt`, `summary.json`) and fall
 back to copies if symlinks are unavailable. Re-import in overwrite mode
 with `FORCE_IMPORT=true julia import_corinth_runs.jl`.
