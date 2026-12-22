@@ -132,19 +132,34 @@ end
 # CUDA is installed and functional.
 # -----------------------------------------------------------------------------
 
-# Plain-Julia fallback (always available, no CUDA symbols here).
-function _plain_walker_histogram(best_walkers::AbstractVector{Int}, n_bins::Int, max_walker::Int)
-    hist = zeros(Int, n_bins)
-    bin_size = (max_walker + 1) / n_bins
+function _walker_histogram_geometry(best_walkers, n_bins::Int, max_walker::Int)
+    0 < n_bins < typemax(Int) || throw(ArgumentError("n_bins must be positive and allow n_bins + 1 edges"))
+    0 <= max_walker < typemax(Int) || throw(ArgumentError("max_walker must be nonnegative and allow max_walker + 1"))
     for w in best_walkers
-        b = clamp(floor(Int, w / bin_size), 0, n_bins - 1) + 1
-        hist[b] += 1
+        0 <= w <= max_walker || throw(ArgumentError("best_walker $w is outside 0:$max_walker"))
+    end
+    return (; n_bins, n_walkers = max_walker + 1)
+end
+
+# Exact floor(w / bin_width) for half-open bins, even when the width is
+# fractional. Widen the ID before multiplying (Int32 on CUDA, Int on CPU).
+@inline _walker_bin(w, bins) = Int(div(widen(w) * bins.n_bins, bins.n_walkers)) + 1
+
+function _plain_walker_histogram(best_walkers::AbstractVector{Int}, n_bins::Int, max_walker::Int)
+    bins = _walker_histogram_geometry(best_walkers, n_bins, max_walker)
+    return _plain_walker_histogram(best_walkers, bins)
+end
+
+function _plain_walker_histogram(best_walkers, bins)
+    hist = zeros(Int, bins.n_bins)
+    for w in best_walkers
+        hist[_walker_bin(w, bins)] += 1
     end
     return hist
 end
 
 """
-    _walker_histogram_dispatch(best_walkers, n_bins, max_walker) -> Vector{Int}
+    _walker_histogram_dispatch(best_walkers, bins, backend) -> Vector{Int}
 
 Choose the GPU or CPU walker-density histogram and say so when the GPU path is
 skipped.
@@ -161,10 +176,11 @@ different action: "CUDA is not functional" is a host or driver problem, while
 "the extension is not loaded" just means nothing has run `using CUDA` in this
 session and the GPU is probably fine.
 """
-function _walker_histogram_dispatch(best_walkers::AbstractVector{Int}, n_bins::Int, max_walker::Int)
+function _walker_histogram_dispatch(best_walkers, bins, backend::ComputeBackend)
+    backend isa CPUBackend && return _plain_walker_histogram(best_walkers, bins)
     if !has_cuda()
         @warn "CUDA is not functional; using CPU fallback for the walker density histogram" maxlog = 1
-        return _plain_walker_histogram(best_walkers, n_bins, max_walker)
+        return _plain_walker_histogram(best_walkers, bins)
     end
 
     # Prefer the CUDA version only when the package extension is actually attached.
@@ -173,41 +189,45 @@ function _walker_histogram_dispatch(best_walkers::AbstractVector{Int}, n_bins::I
     ext = Base.get_extension(@__MODULE__, :CUDABackendExt)
     if ext === nothing
         @warn "CUDA is functional but the CUDABackendExt extension is not loaded; using CPU fallback for the walker density histogram. Run `using CUDA` to enable the GPU path." maxlog = 1
-        return _plain_walker_histogram(best_walkers, n_bins, max_walker)
+        return _plain_walker_histogram(best_walkers, bins)
     end
 
-    return Base.invokelatest(ext._cuda_best_walker_density_histogram, best_walkers; n_bins=n_bins, max_walker=max_walker)
+    return Base.invokelatest(ext._cuda_best_walker_density_histogram, best_walkers, bins)
 end
 
+"""
+    walker_density_bins_and_counts(best_walkers, backend=CUDABackend(); n_bins=32, max_walker=2047)
+
+Return edges and visit counts for `n_bins` equal-width, half-open intervals
+spanning `[0, max_walker + 1)`. IDs outside `0:max_walker`, nonpositive bin
+counts and negative maxima raise `ArgumentError`. Use `CPUBackend()` to
+count on the CPU without probing CUDA or issuing a fallback warning.
+"""
 function walker_density_bins_and_counts(
-    best_walkers::AbstractVector{Int};
+    best_walkers::AbstractVector{Int},
+    backend::ComputeBackend = CUDABackend();
     n_bins::Int = 32,
     max_walker::Int = 2047
 )
-    counts = _walker_histogram_dispatch(best_walkers, n_bins, max_walker)
-    edges = range(0, max_walker, length = n_bins + 1)
+    bins = _walker_histogram_geometry(best_walkers, n_bins, max_walker)
+    counts = _walker_histogram_dispatch(best_walkers, bins, backend)
+    edges = range(0, bins.n_walkers; length = bins.n_bins + 1)
     return collect(edges), counts
 end
 
-# The CUDA-backed implementation lives in ext/CUDABackendExt.jl.
-# We document the public API here for discoverability.
 """
     cuda_best_walker_density_histogram(best_walkers; n_bins=32, max_walker=2047)
 
-Pure-Julia CUDA implementation (with CPU fallback) of the histogram used for the
-"Best Walker Firing Density" panel.
-
-When CUDA is not installed or not functional, callers should use
-`walker_density_bins_and_counts`, which safely falls back to the CPU path.
-See the CUDA section in this file and ext/CUDABackendExt.jl for details.
-(Grok Build 0.1 model — part of the #43/#44 combined visuals + runner work.)
+Return just the occupancy counts from `walker_density_bins_and_counts`,
+with the same input checks and CPU fallback when CUDA is unavailable.
 """
 function cuda_best_walker_density_histogram(
     best_walkers::AbstractVector{Int};
     n_bins::Int = 32,
     max_walker::Int = 2047
 )
-    return _walker_histogram_dispatch(best_walkers, n_bins, max_walker)
+    bins = _walker_histogram_geometry(best_walkers, n_bins, max_walker)
+    return _walker_histogram_dispatch(best_walkers, bins, CUDABackend())
 end
 
 # -----------------------------------------------------------------------------

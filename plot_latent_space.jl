@@ -15,7 +15,7 @@ import Surrogate_Viz as SV
 
 # Accept the original first-exp line (`tick=1 best_walker=627 elapsed_us=...`)
 # and later corinth tick rows that append gpu/cpu fields. No heartbeat fields.
-const TICK_PATTERN = r"^tick=(\d+)\s+best_walker=(\d+)"
+const TICK_PATTERN = r"^tick=(\d+)\s+best_walker=(-?\d+)"
 
 # Grok Build 0.1 model: defaults to the first OLMoE math/logic tick file.
 function input_path()
@@ -80,7 +80,7 @@ function visual_backend(use_cuda::Bool)
     return (use_cuda && SV.has_cuda()) ? SV.CUDABackend() : SV.CPUBackend()
 end
 
-# Grok Build 0.1 model: path raster + firing density + spiking overlay.
+# Grok Build 0.1 model: path raster + walker occupancy + spiking overlay.
 # CUDABackend is used for the 2-D rasters and the 1-D density histogram when
 # a GPU is available. Non-finite firing (NaN/Inf) is dropped from the overlay
 # mean so the PNG never shows NaN holes; quiet 0-Hz ticks stay as zeros.
@@ -92,6 +92,10 @@ function build_dashboard(df::DataFrame; firing=nothing, use_cuda::Bool=true)
 
     ticks = df[!, :tick]
     walkers = Int.(df[!, :best_walker])
+
+    # Let the histogram announce a CUDA fallback unless CPU was explicitly requested.
+    requested = use_cuda ? SV.CUDABackend() : SV.CPUBackend()
+    edges, counts = SV.walker_density_bins_and_counts(walkers, requested; n_bins=32, max_walker=2047)
 
     raster = SV.prepare_path_raster(
         ticks, walkers, backend;
@@ -138,14 +142,14 @@ function build_dashboard(df::DataFrame; firing=nothing, use_cuda::Bool=true)
         legend=false,
     )
 
-    edges, counts = SV.walker_density_bins_and_counts(walkers; n_bins=32, max_walker=2047)
     p2 = bar(
-        edges[1:(end - 1)],
+        bin_centers(edges),
         counts;
-        title="Best Walker Firing Density$(gpu_label)",
+        bar_width=diff(edges),
+        title="Best Walker Occupancy$(gpu_label)",
         xlabel=SV.pretty_column("best_walker"),
-        ylabel="Count",
-        xlims=(0, 2047),
+        ylabel="Tick Count",
+        xlims=extrema(edges),
         color=:tomato,
         alpha=0.8,
         linecolor=:black,
