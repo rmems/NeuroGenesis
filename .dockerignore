@@ -1,0 +1,4 @@
+.git
+.julia_depot
+.env
+.env.*

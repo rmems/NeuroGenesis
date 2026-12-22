@@ -13,11 +13,10 @@
 # Labels and security: self-hosted jobs using this still require the
 # if: head.repo.full_name guard (see julia.yml).
 #
-# Build (on a machine with docker + nvidia-container-toolkit):
-#   docker build --build-arg CUDA_VERSION=13.2.0 -t surrogate-viz:gpu .
+# Build and smoke checks: docs/container.md
 # Run with GPU (for CUDA.jl execution):
-#   docker run --rm --gpus all -v "$PWD:/app" -w /app surrogate-viz:gpu \
-#     julia --project=. -e 'using Surrogate_Viz, DataFrames; ...'
+#   docker run --rm --gpus all surrogate-viz:gpu \
+#     julia --project=. -e 'using Surrogate_Viz, DataFrames'
 #
 # CUDA_VERSION chosen for sm_120 (RTX 50-series) compatibility.
 # Julia installed via official tarball for non-interactive reliability.
@@ -48,16 +47,24 @@ ENV PATH="/usr/local/bin:${PATH}"
 # Quick sanity (nvidia-smi will only show devices if --gpus passed at `docker run`)
 RUN julia --version && (command -v nvidia-smi >/dev/null && nvidia-smi --version || echo "nvidia-smi available only with GPU passthrough")
 
+RUN groupadd --gid 10001 julia \
+    && useradd --uid 10001 --gid julia --create-home julia \
+    && install -d -o julia -g julia /app
+
+ENV HOME=/home/julia
+USER julia
 WORKDIR /app
 
-# Layer cache: manifests first
-COPY Project.toml Manifest.toml* ./
+# Julia resolves the workspace before the rest of the source is copied.
+COPY --chown=julia:julia Project.toml Manifest.toml* ./
+COPY --chown=julia:julia dev/Project.toml ./dev/
+COPY --chown=julia:julia scripts/Project.toml ./scripts/
 
-# Instantiate dependencies during build; precompilation is deferred to runtime/CI.
-RUN julia --project=. -e 'using Pkg; Pkg.instantiate()'
+# Populate the runtime user's depot and defer precompilation to first use.
+RUN julia --project=. -e 'using Pkg; Pkg.instantiate(; allow_autoprecomp=false)'
 
-# Full source
-COPY . .
+# Windows-backed build contexts can make every source file world-writable.
+COPY --chown=julia:julia --chmod=go-w . .
 
 # Default: run the test suite (CPU paths always work; CUDA when GPU mounted)
 CMD ["julia", "--project=.", "-e", "using Pkg; Pkg.test()"]
