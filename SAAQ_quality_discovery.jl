@@ -45,6 +45,7 @@ using CSV
 using DataFrames
 import JSON
 import SymbolicRegression
+include(joinpath(@__DIR__, "src", "telemetry_inventory.jl"))
 
 const REPO_ROOT = @__DIR__
 
@@ -145,7 +146,7 @@ function main()
     niterations = parse(Int, get(ENV, "SR_ITERATIONS", "30"))
     niterations >= 0 || error("SR_ITERATIONS must be >= 0 (0 = dry run), got $(niterations)")
 
-    df = CSV.read(csv_path, DataFrame)
+    df = CSV.read(TelemetryInventory.discovery_input(csv_path), DataFrame)
     validate_columns(df, vcat(feature_cols, [target_col]))
     df = drop_nonfinite_rows(df, vcat(feature_cols, [target_col]))
     nrow(df) > 0 || error("No usable rows in $(csv_path) after dropping non-finite values")

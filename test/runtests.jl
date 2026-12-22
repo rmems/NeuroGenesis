@@ -1032,3 +1032,4 @@ end
 
 include("smoke_scripts_test.jl")
 include("telemetry_provenance_test.jl")
+include("telemetry_inventory.jl")
