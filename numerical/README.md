@@ -9,7 +9,7 @@ julia --project=numerical -e 'using Pkg; Pkg.instantiate(); Pkg.test()'
 SYNTHETIC_FACTORY=/path/to/synthetic-factory julia --project=numerical numerical/test/runtests.jl
 ```
 
-The second command also checks the five oracle-grounded/v1 families against
+The second command and the numerical CI job also check the five oracle-grounded/v1 families against
 the [round-one fixtures](https://github.com/rmems/synthetic-factory/tree/d91a019d5cfbd005873c978df619322ac0f34a1d/tests/fixtures/oracle-grounded/golden-r01).
 Use that revision for reproducibility. The checked-in manifest digest pins all
 ten accepted and rejected payloads. The fixture contains 20 simulations, two
@@ -45,6 +45,9 @@ julia --project=numerical numerical/bin/corpus.jl /path/to/synthetic-factory 912
 The Julia driver first checks all five families against the pinned reference.
 It then plans a new seeded run, asks the source generator and oracle to
 execute it, and builds paired observations from verified measurements.
+The new records must identify the same checkout revision as the live replay.
+Use a clean, stationary checkout. Uncommitted edits outside the pinned
+measurement modules are not authenticated.
 Only a successful command emits the JSON document on stdout. The CLI uses
 round 1. The Julia API also accepts a round number.
 

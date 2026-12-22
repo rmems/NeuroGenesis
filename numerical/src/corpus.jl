@@ -19,12 +19,12 @@ function measurements(family, m)
     throw(ArgumentError("unsupported family: $family"))
 end
 
-function numerical_view(rows, seed, count, round)
+function numerical_view(rows, seed, count, round, commit)
+    isempty(rows) && error("empty reference run")
     samples, rejected = NamedTuple[], NamedTuple[]
-    commit = first(rows)["oracle"]["commit"]
     for row in rows
         oracle = row["oracle"]
-        oracle["commit"] == commit || error("source revision changed within run")
+        oracle["commit"] == commit || error("source revision changed since reference replay")
         # Decimal strings preserve all 64 bits in consumers using binary64 JSON numbers.
         identity = (id=row["id"], family=row["family"], seed=string(oracle["seed"]),
                     oracle_id=oracle["id"], proposal_hash=row["proposal_hash"],
@@ -55,7 +55,7 @@ Keep rejected identities and reasons out of the paired measurements.
 """
 function generate_corpus(factory, seed::Integer; count::Integer=4, round::Integer=1)
     trial_plan(seed; count, round)  # refuse invalid requests before starting the adapter
-    replay_reference(factory)
+    _, revision = verified_round(factory)
     rows = reference_run(factory, seed; count, round)
-    numerical_view(rows, seed, count, round)
+    numerical_view(rows, seed, count, round, revision)
 end

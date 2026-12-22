@@ -11,7 +11,9 @@
     bad["id"] = "trial-b"
     bad["validation"] = Dict("status" => "rejected", "reasons" => ["invalid"])
     delete!(bad, "result")
-    view = NeuroGenesis.numerical_view([good, bad], 17, 2, 1)
+    view = NeuroGenesis.numerical_view([good, bad], 17, 2, 1, oracle["commit"])
+    @test_throws "empty reference" NeuroGenesis.numerical_view([], 17, 2, 1, oracle["commit"])
+    @test_throws "source revision changed" NeuroGenesis.numerical_view([good, bad], 17, 2, 1, repeat("b", 40))
     @test !view.training_allowed && !view.publishable
     @test only(view.samples).seed == "18446744073709551615"
     @test only(view.samples).pair.before_ms == [2.5]
@@ -19,7 +21,7 @@
     @test only(view.rejected).id == "trial-b"
     @test !occursin("guess", JSON.json(view))
     bad["validation"]["status"] = "unknown"
-    @test_throws "unexpected disposition" NeuroGenesis.numerical_view([good, bad], 17, 2, 1)
+    @test_throws "unexpected disposition" NeuroGenesis.numerical_view([good, bad], 17, 2, 1, oracle["commit"])
     @test_throws ArgumentError generate_corpus("unused", true)
     @test_throws ArgumentError NeuroGenesis.measurements("unknown", measured)
 end
