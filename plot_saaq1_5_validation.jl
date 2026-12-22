@@ -65,6 +65,11 @@ end
 
 output_path() = length(ARGS) >= 3 ? ARGS[3] : default_dashboard_path()
 
+function hardware_reading(raw)
+    value = raw isa AbstractString ? tryparse(Float64, raw) : raw
+    return SV.is_finite_visual(value) ? Float64(value) : missing
+end
+
 function load_latent_data(path::AbstractString)
     bytes = TelemetryInventory.telemetry_bytes(path)
     historical = TelemetryInventory.historical_source(path, bytes)
@@ -73,6 +78,16 @@ function load_latent_data(path::AbstractString)
     absent = setdiff(required, propertynames(df))
     isempty(absent) || error("Missing required latent columns in $(path): $(join(absent, ", "))")
     nrow(df) > 0 || error("No latent rows found in $(path)")
+
+    # A single non-numeric token can make CSV infer strings for a whole sensor.
+    for channel in HARDWARE_CHANNELS
+        hasproperty(df, channel) || continue
+        raw = df[!, channel]
+        readings = hardware_reading.(raw)
+        invalid = count(ismissing, readings) - count(ismissing, raw)
+        invalid > 0 && @warn "Invalid hardware readings treated as missing" invalid channel path
+        df[!, channel] = readings
+    end
 
     sort!(df, :timestamp_ms)
     metadata!(df, "historical_source", historical; style=:note)
@@ -97,9 +112,14 @@ function load_tick_data(path::AbstractString)
             continue
         end
 
-        push!(ticks, parse(Int, m[1]))
-        push!(best_walkers, parse(Int, m[2]))
-        push!(elapsed_us, parse(Int, m[3]))
+        tick, walker, elapsed = ntuple(i -> tryparse(Int, m[i]), 3)
+        if isnothing(tick) || isnothing(walker) || isnothing(elapsed)
+            skipped += 1
+            continue
+        end
+        push!(ticks, tick)
+        push!(best_walkers, walker)
+        push!(elapsed_us, elapsed)
         for values in hardware
             push!(values, missing)
         end
@@ -109,8 +129,8 @@ function load_tick_data(path::AbstractString)
             length(parts) == 2 || continue
             channel = findfirst(c -> string(c) == parts[1], HARDWARE_CHANNELS)
             isnothing(channel) && continue
-            value = tryparse(Float64, parts[2])
-            if isnothing(value) || !isfinite(value)
+            value = hardware_reading(parts[2])
+            if ismissing(value)
                 invalid += 1
             else
                 hardware[channel][end] = value
@@ -130,8 +150,11 @@ function build_dashboard(latent_df::DataFrame, tick_df::DataFrame)
     delta = SV.detect_delta_column([latent_df])
     any(SV.is_finite_visual, latent_df[!, delta]) || error("No finite values in $(delta)")
     series = delta == :saaq_delta_q_v15_target ? "SAAQ 1.5" : "SAAQ"
-    historical = any(df -> !isnothing(metadata(df, "historical_source", nothing)), (latent_df, tick_df))
-    title = historical ? "$series — Quarantined historical telemetry" : "$series — Diagnostic (provenance unverified)"
+    historical_latent = !isnothing(metadata(latent_df, "historical_source", nothing))
+    historical_ticks = !isnothing(metadata(tick_df, "historical_source", nothing))
+    title = historical_latent ? "$series — Quarantined historical latent telemetry" : "$series — Diagnostic (provenance unverified)"
+    historical_ticks && !historical_latent && (title *= " — Quarantined tick log")
+    walker_title = historical_ticks ? "Walker Activity — Quarantined tick log" : "Walker Activity"
 
     function latent_panel(column, heading, color)
         plot(
@@ -150,7 +173,7 @@ function build_dashboard(latent_df::DataFrame, tick_df::DataFrame)
         scatter(
             tick_df.tick, tick_df.best_walker;
             xlabel = SV.pretty_column(:tick), ylabel = SV.pretty_column(:best_walker),
-            title = "Walker Activity", color = :purple4, legend = false,
+            title = walker_title, color = :purple4, legend = false,
             markersize = 2, markerstrokewidth = 0, markeralpha = 0.65,
         ),
     ]

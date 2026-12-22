@@ -104,6 +104,20 @@ function check_validation_dashboard(m)
         @test only(reordered.gpu_power_w) == 60
         @test ismissing(only(reordered.gpu_temp_c))
 
+        too_large = big(typemax(Int)) + 1
+        write(tick_path, """
+            tick=10 best_walker=1 elapsed_us=20 gpu_temp_c=55
+            tick=$too_large best_walker=1 elapsed_us=20
+            tick=11 best_walker=$too_large elapsed_us=20
+            tick=12 best_walker=1 elapsed_us=$too_large
+            tick=13 best_walker=2 elapsed_us=30
+            """)
+        bounded = @test_logs (:warn, r"Skipped malformed") m.load_tick_data(tick_path)
+        @test bounded.tick == [10, 13]
+        @test bounded.best_walker == [1, 2]
+        @test bounded.elapsed_us == [20, 30]
+        @test isequal(bounded.gpu_temp_c, [55.0, missing])
+
         latent_path = joinpath(dir, "latent.csv")
         write(latent_path, """
             timestamp_ms,avg_pop_firing_rate_hz,routing_entropy,saaq_delta_q_target,saaq_delta_q_v15_target,gpu_temp_c
@@ -115,7 +129,10 @@ function check_validation_dashboard(m)
         @test fig[1][:yaxis][:guide] == m.SV.pretty_column(:saaq_delta_q_v15_target)
         @test occursin("1.5", fig[1][:title])
         @test occursin("provenance unverified", fig[1][:title])
-        @test occursin("Quarantined", m.build_dashboard(dual, ticks)[1][:title])
+        mixed_sources = m.build_dashboard(dual, ticks)
+        @test occursin("provenance unverified", mixed_sources[1][:title])
+        @test occursin("Quarantined tick log", mixed_sources[1][:title])
+        @test occursin("Quarantined tick log", mixed_sources[4][:title])
         @test fig[1][1][:x] == [100.1, 100.5]
         @test fig[1][1][:y] == [0.1, 0.2]
         @test fig[5][1][:x] == dual.timestamp_ms
@@ -123,11 +140,17 @@ function check_validation_dashboard(m)
         @test isequal(fig[6][1][:y], [NaN, 60.0])
 
         # A single target between gaps has no line segment to draw.
-        sparse = m.DataFrame(
-            timestamp_ms = [1, 3, 8], avg_pop_firing_rate_hz = [10, 12, 13],
-            routing_entropy = [0.7, 0.8, 0.9], saaq_delta_q_target = [missing, 0.2, missing],
-        )
-        target = m.build_dashboard(sparse, mixed)[1][1]
+        write(latent_path, """
+            timestamp_ms,avg_pop_firing_rate_hz,routing_entropy,saaq_delta_q_target,gpu_temp_c
+            1,10,0.7,,55.0
+            3,12,0.8,0.2,NA
+            8,13,0.9,,56.0
+            """)
+        sparse = @test_logs (:warn, r"Invalid hardware") m.load_latent_data(latent_path)
+        @test isequal(sparse.gpu_temp_c, [55.0, missing, 56.0])
+        sparse_fig = m.build_dashboard(sparse, mixed)
+        @test isequal(sparse_fig[5][1][:y], [55.0, NaN, 56.0])
+        target = sparse_fig[1][1]
         @test target[:x] == [1, 3, 8]
         @test isequal(target[:y], [NaN, 0.2, NaN])
         @test target[:markershape] == :circle
