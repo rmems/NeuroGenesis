@@ -398,6 +398,12 @@ function validate_saaq_bundle(path::AbstractString)::Tuple{Bool,Vector{String}}
     catch e
         push!(errors, "run_manifest.json is not valid JSON: $(e)")
     end
+    try
+        _load_saaq_warnings(joinpath(path, "warnings.jsonl"))
+    catch err
+        err isa InterruptException && rethrow()
+        push!(errors, sprint(showerror, err))
+    end
     return isempty(errors), errors
 end
 

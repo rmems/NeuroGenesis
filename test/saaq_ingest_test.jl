@@ -71,7 +71,7 @@ end
         write(joinpath(good, "warnings.jsonl"),
               """{"category":"routing","message":"a|b < c","tensor_name":"blk.0"}
 
-                 {"category":"routing","message":"second","tensor_name":null}
+                 {"category":"routing","message":"`a``b`","tensor_name":null}
                  """)
         bad_manifest = mkpath(joinpath(dir, "bad_manifest"))
         write(joinpath(bad_manifest, "run_manifest.json"), "{")
@@ -79,6 +79,10 @@ end
         cp(good, bad_warning)
         write(joinpath(bad_warning, "warnings.jsonl"), "\ninvalid json\n")
         @test_throws "warnings.jsonl:2" SV.load_saaq_bundle(bad_warning)
+        @test SV.validate_saaq_bundle(good) == (true, String[])
+        valid, errors = SV.validate_saaq_bundle(bad_warning)
+        @test !valid
+        @test occursin(joinpath(bad_warning, "warnings.jsonl") * ":2", only(errors))
 
         summary = r"(?s)normalize_bundles_dir: 2 of 3 .*bad_manifest.*bad_warning"
         runs, metrics, warnings = @test_logs (:warn, summary) match_mode=:any SV.normalize_bundles_dir(dir)
@@ -91,6 +95,9 @@ end
         @test occursin("`blk.0`", md)
         @test occursin("a|b &lt; c", html)
         @test occursin("a\\|b < c", md)
+        @test occursin("<td>`a``b`</td>", html)
+        @test occursin("| ``` `a``b` ``` |", md)
+        @test Dashboard.md_code_cell("a`b\r\nc|d") == "``a`b c\\|d``"
 
         @test_logs (:warn,) match_mode=:any begin
             @test_throws ["2 of 3", bad_manifest, bad_warning, "strict=true"] SV.normalize_bundles_dir(dir; strict=true)

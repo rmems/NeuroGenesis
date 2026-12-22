@@ -80,18 +80,15 @@ function html_escape(s)
     return s
 end
 
-# Neutralizes the three characters that break a single-line GFM table cell
-# wrapped in a code span: a bare `|` splits the row into extra columns, a
-# newline starts a new row, and a backtick terminates the code span early.
-# Untrusted upstream manifest values (e.g. telemetry_source) can contain any
-# of these and are rendered inside `...` cells in build_summary_md.
-function md_cell_escape(s)
-    s = replace(string(s), "|" => "\\|")
-    s = replace(s, "`" => "'")
-    s = replace(s, "\r\n" => " ")
-    s = replace(s, "\n" => " ")
-    s = replace(s, "\r" => " ")
-    return s
+# A GFM table still needs escaped pipes inside a code span. Use a delimiter
+# longer than any run of backticks and separate it from literal edge ticks.
+function md_code_cell(value)
+    text = replace(string(value), "|" => "\\|", r"\r\n?|\n" => " ")
+    isempty(text) && return "`—`"
+    longest = maximum((length(m.match) for m in eachmatch(r"`+", text)); init=0)
+    fence = repeat("`", longest + 1)
+    pad = startswith(text, '`') || endswith(text, '`') ? " " : ""
+    return string(fence, pad, text, pad, fence)
 end
 
 function fmt_val(v)
@@ -123,7 +120,7 @@ function build_dashboard_html(runs_df, metrics_df, warnings_df; date_label, heat
     .subtitle { color: #666; font-size: 12px; margin-bottom: 24px; }
     .panel { background: #fff; border: 1px solid #e0e0e0; border-radius: 6px; margin-bottom: 20px; }
     .panel-header { padding: 12px 16px; border-bottom: 1px solid #e0e0e0; font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; color: #555; background: #fafafa; border-radius: 6px 6px 0 0; }
-    .panel-body { padding: 16px; }
+    .panel-body { padding: 16px; overflow-x: auto; }
     table { width: 100%; border-collapse: collapse; font-size: 12px; }
     th { text-align: left; padding: 6px 10px; background: #f0f0f0; border-bottom: 2px solid #ddd; font-weight: 600; color: #333; white-space: nowrap; }
     td { padding: 6px 10px; border-bottom: 1px solid #eee; vertical-align: top; }
@@ -158,6 +155,7 @@ function build_dashboard_html(runs_df, metrics_df, warnings_df; date_label, heat
     .col-ticks   { min-width: 70px; text-align: right; }
     .col-metrics { min-width: 80px; text-align: center; }
     .col-warn    { min-width: 60px; text-align: center; }
+    .heatmap-table th { white-space: normal; }
     .heatmap-table th[title], .hm-cell { text-align: center; }
     .hm-cell { border: 1px solid #fff; font-variant-numeric: tabular-nums; }
     </style>
@@ -390,15 +388,9 @@ function build_summary_md(runs_df, metrics_df, warnings_df; date_label)
         # runs_table.csv with no telemetry_source column would otherwise crash
         # markdown generation too.
         telemetry_source = hasproperty(row, :telemetry_source) ? row.telemetry_source : missing
-        # An absent value must read as "no source recorded" rather than the
-        # literal word "missing" — matching how the HTML table shows an em
-        # dash for the same case. A present value comes from an upstream
-        # manifest, so it is untrusted and must be neutralized against
-        # breaking the table cell it is interpolated into below (see
-        # md_cell_escape).
         telemetry_display = (telemetry_source === missing || telemetry_source === nothing) ?
-            "—" : md_cell_escape(telemetry_source)
-        write(buf, "| `$(row.run_id)` | $(row.run_status) | $(row.model_family) | `$(row.saaq_formula_version)` | `$(telemetry_display)` | $(row.repeat_idx)/$(row.repeat_count) | $(row.ticks_effective) | $(n_run_metrics) | $(n_warns) |\n")
+            "—" : telemetry_source
+        write(buf, "| $(md_code_cell(row.run_id)) | $(row.run_status) | $(row.model_family) | $(md_code_cell(row.saaq_formula_version)) | $(md_code_cell(telemetry_display)) | $(row.repeat_idx)/$(row.repeat_count) | $(row.ticks_effective) | $(n_run_metrics) | $(n_warns) |\n")
     end
     write(buf, "\n")
 
@@ -408,8 +400,8 @@ function build_summary_md(runs_df, metrics_df, warnings_df; date_label)
         write(buf, "|---|---|---|---|---|\n")
         for row in eachrow(warnings_df)
             fields = (row.run_id, row.warning_category, row.warning_message, row.severity, get(row, :tensor_name, missing))
-            cells = [md_cell_escape(coalesce(value, "—")) for value in fields]
-            write(buf, "| `", join(cells, "` | `"), "` |\n")
+            cells = [md_code_cell(coalesce(value, "—")) for value in fields]
+            write(buf, "| ", join(cells, " | "), " |\n")
         end
         write(buf, "\n")
     end
