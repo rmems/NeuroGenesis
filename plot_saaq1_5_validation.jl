@@ -16,13 +16,7 @@ const SV = Surrogate_Viz
 include(joinpath(@__DIR__, "src", "telemetry_inventory.jl"))
 
 const HARDWARE_CHANNELS = (:gpu_temp_c, :gpu_power_w, :cpu_tctl_c, :cpu_package_power_w)
-const TICK_PATTERN = r"""
-    ^tick=(\d+)\s+best_walker=(\d+)\s+elapsed_us=(\d+)
-    (?:\s+gpu_temp_c=(?<gpu_temp_c>\S+))?
-    (?:\s+gpu_power_w=(?<gpu_power_w>\S+))?
-    (?:\s+cpu_tctl_c=(?<cpu_tctl_c>\S+))?
-    (?:\s+cpu_package_power_w=(?<cpu_package_power_w>\S+))?$
-"""x
+const TICK_PATTERN = r"^tick=(\d+)\s+best_walker=(\d+)\s+elapsed_us=(\d+)(?:\s+(.*))?$"
 
 # Sourced from the label registry rather than retyped. Previously this list and
 # compare_full_lineup_saaq1_5.jl's MODEL_ORDER were byte-identical copies of
@@ -72,7 +66,7 @@ end
 output_path() = length(ARGS) >= 3 ? ARGS[3] : default_dashboard_path()
 
 function load_latent_data(path::AbstractString)
-    bytes = read(path)
+    bytes = TelemetryInventory.telemetry_bytes(path)
     historical = TelemetryInventory.historical_source(path, bytes)
     df = CSV.read(bytes, DataFrame)
     required = [:timestamp_ms, :avg_pop_firing_rate_hz, :routing_entropy]
@@ -91,20 +85,40 @@ function load_tick_data(path::AbstractString)
     elapsed_us = Int[]
     hardware = NamedTuple{HARDWARE_CHANNELS}(Union{Missing,Float64}[] for _ in HARDWARE_CHANNELS)
 
-    bytes = read(path)
+    bytes = TelemetryInventory.telemetry_bytes(path)
     historical = TelemetryInventory.historical_source(path, bytes)
+    invalid = 0
+    skipped = 0
     for line in eachline(IOBuffer(bytes))
+        isempty(strip(line)) && continue
         m = match(TICK_PATTERN, strip(line))
-        m === nothing && continue
+        if isnothing(m)
+            skipped += 1
+            continue
+        end
 
         push!(ticks, parse(Int, m[1]))
         push!(best_walkers, parse(Int, m[2]))
         push!(elapsed_us, parse(Int, m[3]))
-        for (channel, values) in pairs(hardware)
-            raw = m[channel]
-            push!(values, isnothing(raw) ? missing : parse(Float64, raw))
+        for values in hardware
+            push!(values, missing)
+        end
+        isnothing(m[4]) && continue
+        for field in split(m[4])
+            parts = split(field, '='; limit=2)
+            length(parts) == 2 || continue
+            channel = findfirst(c -> string(c) == parts[1], HARDWARE_CHANNELS)
+            isnothing(channel) && continue
+            value = tryparse(Float64, parts[2])
+            if isnothing(value) || !isfinite(value)
+                invalid += 1
+            else
+                hardware[channel][end] = value
+            end
         end
     end
+    invalid > 0 && @warn "Invalid hardware readings treated as missing" invalid path
+    skipped > 0 && @warn "Skipped malformed tick rows" skipped path
 
     isempty(ticks) && error("No tick data found in $(path).")
     df = DataFrame(; tick = ticks, best_walker = best_walkers, elapsed_us, hardware...)
@@ -117,7 +131,7 @@ function build_dashboard(latent_df::DataFrame, tick_df::DataFrame)
     any(SV.is_finite_visual, latent_df[!, delta]) || error("No finite values in $(delta)")
     series = delta == :saaq_delta_q_v15_target ? "SAAQ 1.5" : "SAAQ"
     historical = any(df -> !isnothing(metadata(df, "historical_source", nothing)), (latent_df, tick_df))
-    title = historical ? "$series — Quarantined historical telemetry" : "$series Validation"
+    title = historical ? "$series — Quarantined historical telemetry" : "$series — Diagnostic (provenance unverified)"
 
     function latent_panel(column, heading, color)
         plot(

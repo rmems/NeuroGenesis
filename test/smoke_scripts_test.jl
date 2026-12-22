@@ -94,6 +94,16 @@ function check_validation_dashboard(m)
         @test isequal(mixed.cpu_tctl_c, [missing, 77.5])
         @test isequal(mixed.cpu_package_power_w, [missing, 0.0])
 
+        write(tick_path, """
+            tick=8 best_walker=42 elapsed_us=100 cpu_package_power_w=24 extra=1 gpu_temp_c=NA gpu_power_w=60
+            invalid
+            """)
+        reordered = @test_logs (:warn, r"Invalid hardware") (:warn, r"Skipped malformed") m.load_tick_data(tick_path)
+        @test only(reordered.tick) == 8
+        @test only(reordered.cpu_package_power_w) == 24
+        @test only(reordered.gpu_power_w) == 60
+        @test ismissing(only(reordered.gpu_temp_c))
+
         latent_path = joinpath(dir, "latent.csv")
         write(latent_path, """
             timestamp_ms,avg_pop_firing_rate_hz,routing_entropy,saaq_delta_q_target,saaq_delta_q_v15_target,gpu_temp_c
@@ -103,7 +113,8 @@ function check_validation_dashboard(m)
         dual = m.load_latent_data(latent_path)
         fig = m.build_dashboard(dual, mixed)
         @test fig[1][:yaxis][:guide] == m.SV.pretty_column(:saaq_delta_q_v15_target)
-        @test occursin("1.5 Validation", fig[1][:title])
+        @test occursin("1.5", fig[1][:title])
+        @test occursin("provenance unverified", fig[1][:title])
         @test occursin("Quarantined", m.build_dashboard(dual, ticks)[1][:title])
         @test fig[1][1][:x] == [100.1, 100.5]
         @test fig[1][1][:y] == [0.1, 0.2]
