@@ -68,7 +68,10 @@ end
         data = Vector{UInt8}(codeunits(repeat("1,2,3\n", 50_000)))
         for source in (data, transcode(GzipCompressor, data))
             write(path, source)
-            snapshot = discovery_input(path)
+            snapshot = withenv("TMPDIR"=>dir, "TMP"=>dir, "TEMP"=>dir) do
+                discovery_input(path)
+            end
+            @test readdir(dir) == ["capture.csv"]
             write(path, "changed\n")
             @test snapshot == data
             rm(path)
