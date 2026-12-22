@@ -43,3 +43,4 @@ if haskey(ENV, "SYNTHETIC_FACTORY")
 end
 
 include("replay.jl")
+include("corpus.jl")

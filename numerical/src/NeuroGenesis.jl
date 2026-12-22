@@ -3,7 +3,7 @@ module NeuroGenesis
 using JSON
 using SHA
 
-export trial_plan, golden_records, replay_reference
+export trial_plan, golden_records, replay_reference, generate_corpus
 
 const FAMILIES = (
     "spike-encoder-equivalence-pairs",
@@ -42,5 +42,6 @@ end
 
 include("golden.jl")
 include("replay.jl")
+include("corpus.jl")
 
 end

@@ -35,3 +35,34 @@ state unknown. Julia compares every other field with the pinned originals,
 including the two rejected cases. Neither the original rows nor the source
 repo are modified. Replaying the same engine is a migration test, not
 independent physical validation.
+
+## Generate a local numerical corpus
+
+```sh
+julia --project=numerical numerical/bin/corpus.jl /path/to/synthetic-factory 9127 4 > /tmp/pairs.json
+```
+
+The Julia driver first checks all five families against the pinned reference.
+It then plans a new seeded run, asks the source generator and oracle to
+execute it, and builds paired observations from verified measurements.
+Only a successful command emits the JSON document on stdout. The CLI uses
+round 1. The Julia API also accepts a round number.
+
+Each `neurogenesis/pairs-v1` sample preserves the source ID, decimal-string
+trial seed, oracle ID and source proposal/result hashes. Recreate the complete
+source envelopes with `NeuroGenesis.reference_run(factory, seed; count, round)`
+at the recorded source revision. Keep the original Factory generator available.
+
+| Family | Paired observations |
+| --- | --- |
+| Encoder | Reconstruction vectors in normalized signal units, with encoding names |
+| Neuron | Before/after spike times in ms, empty for silence |
+| Delay | First arrivals per node in ms, null for no arrival |
+| Credit | Synaptic weights before and after the update |
+| Memory | Output spike counts at the indicated delay for baseline and cue ablation |
+
+The separate rejected list retains identity and findings only. The document
+excludes natural-language questions and proposed answers. It is for offline
+research only, with no automatic training, release or hardware claim.
+Use the same seed, count, round and checkout to reproduce a run. Keep both
+members of each pair together during analysis.
