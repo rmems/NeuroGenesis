@@ -6,7 +6,7 @@ using CodecZlib: GzipCompressor
 using TOML
 
 include("../src/telemetry_inventory.jl")
-using .TelemetryInventory: ROOT, INVENTORY_PATH, quarantine_index, discovery_input
+using .TelemetryInventory: ROOT, INVENTORY_PATH, quarantine_index, discovery_input, historical_source
 
 @testset "Historical data inventory and renamed copies" begin
     files = TOML.parsefile(INVENTORY_PATH)["files"]
@@ -51,6 +51,22 @@ end
     end
 end
 
+@testset "Telemetry snapshots and missing input paths" begin
+    mktempdir() do dir
+        path = joinpath(dir, "capture.csv")
+        @test_throws "Telemetry file not found: $path" discovery_input(path)
+        data = Vector{UInt8}(codeunits(repeat("1,2,3\n", 50_000)))
+        for source in (data, transcode(GzipCompressor, data))
+            write(path, source)
+            snapshot = discovery_input(path)
+            write(path, "changed\n")
+            @test snapshot == data
+            rm(path)
+            @test_throws "Telemetry file not found: $path" historical_source(path, snapshot)
+        end
+    end
+end
+
 @testset "Invalid quarantine inventories fail closed" begin
     mktempdir() do dir
         path = joinpath(dir, "inventory.toml")
@@ -78,6 +94,32 @@ include("../SAAQ_latent_discovery.jl")
 end
 module Quality
 include("../SAAQ_quality_discovery.jl")
+end
+
+module LatentSpace
+include("../plot_latent_space.jl")
+end
+
+@testset "Latent-space plots flag either historical input" begin
+    function plot_title(ticks, firing=nothing)
+        df, weights = LatentSpace.load_dashboard_inputs(ticks, firing)
+        fig = LatentSpace.build_dashboard(df; firing=weights, use_cuda=false)
+        return fig[1][:title]
+    end
+    label = "Quarantined historical diagnostic"
+    @test occursin(label, plot_title(joinpath(ROOT, "data", "math_logic_tick_telemetry.txt")))
+    mktempdir() do dir
+        ticks = joinpath(dir, "synthetic.txt")
+        open(ticks, "w") do io
+            for i in 1:2_000
+                println(io, "tick=$i best_walker=$(i % 64) elapsed_us=10")
+            end
+        end
+        @test !occursin(label, plot_title(ticks))
+        firing = joinpath(dir, "renamed.csv")
+        cp(joinpath(ROOT, "data", "snn_latent_telemetry.csv"), firing)
+        @test occursin(label, plot_title(ticks, firing))
+    end
 end
 
 @testset "Discovery rejects historical inputs before fitting or writing" begin

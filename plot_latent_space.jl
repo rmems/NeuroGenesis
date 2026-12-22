@@ -1,11 +1,14 @@
 using Pkg
-Pkg.activate(@__DIR__)
+if abspath(PROGRAM_FILE) == @__FILE__
+    Pkg.activate(@__DIR__)
+    ENV["GKSwstype"] = get(ENV, "GKSwstype", "100")
+    ENV["QT_QPA_PLATFORM"] = get(ENV, "QT_QPA_PLATFORM", "offscreen")
+end
 
 using CSV
 using DataFrames
-ENV["GKSwstype"] = get(ENV, "GKSwstype", "100")
-ENV["QT_QPA_PLATFORM"] = get(ENV, "QT_QPA_PLATFORM", "offscreen")
 using Plots
+include(joinpath(@__DIR__, "src", "telemetry_inventory.jl"))
 
 # Grok Build 0.1 model (Linear RM-62 / GH#43): CUDA-aware visual helpers.
 # Density, path raster, and spike overlay use CUDABackend when CUDA is
@@ -17,7 +20,7 @@ import Surrogate_Viz as SV
 # and later corinth tick rows that append gpu/cpu fields. No heartbeat fields.
 const TICK_PATTERN = r"^tick=(\d+)\s+best_walker=(\d+)"
 
-# Grok Build 0.1 model: defaults to the first OLMoE math/logic tick file.
+# The default is a historical diagnostic with unverified model identity.
 function input_path()
     if length(ARGS) >= 1
         return ARGS[1]
@@ -40,7 +43,8 @@ function load_tick_data(path::AbstractString)
     ticks = Int[]
     best_walkers = Int[]
 
-    for line in eachline(path)
+    bytes = TelemetryInventory.telemetry_bytes(path)
+    for line in eachline(IOBuffer(bytes))
         match_result = match(TICK_PATTERN, line)
         match_result === nothing && continue
 
@@ -50,13 +54,15 @@ function load_tick_data(path::AbstractString)
 
     isempty(ticks) && error("No tick data found in $(path). Expected lines like 'tick=1 best_walker=1976 elapsed_us=2584'.")
 
-    return DataFrame(tick=ticks, best_walker=best_walkers)
+    df = DataFrame(tick=ticks, best_walker=best_walkers)
+    metadata!(df, "historical_source", TelemetryInventory.historical_source(path, bytes); style=:note)
+    return df
 end
 
-function load_firing_weights(path::Union{Nothing,AbstractString}, n_ticks::Int)
+function load_firing_weights(path::Union{Nothing,AbstractString}, n_ticks::Int; input=path)
     path === nothing && return nothing
     isfile(path) || error("Latent telemetry not found at $(path)")
-    df = CSV.read(path, DataFrame)
+    df = CSV.read(input, DataFrame)
     hasproperty(df, :avg_pop_firing_rate_hz) ||
         error("Missing avg_pop_firing_rate_hz in $(path)")
 
@@ -70,6 +76,15 @@ function load_firing_weights(path::Union{Nothing,AbstractString}, n_ticks::Int)
         return nothing
     end
     return vals
+end
+
+function load_dashboard_inputs(tick_file, firing_file=nothing)
+    df = load_tick_data(tick_file)
+    firing_file === nothing && return df, nothing
+    bytes = TelemetryInventory.telemetry_bytes(firing_file)
+    source = TelemetryInventory.historical_source(firing_file, bytes)
+    source === nothing || metadata!(df, "historical_source", source; style=:note)
+    return df, load_firing_weights(firing_file, nrow(df); input=bytes)
 end
 
 function bin_centers(edges::AbstractVector)
@@ -89,6 +104,8 @@ function build_dashboard(df::DataFrame; firing=nothing, use_cuda::Bool=true)
 
     backend = visual_backend(use_cuda)
     gpu_label = backend isa SV.CUDABackend ? " (CUDA)" : ""
+    historical = !isnothing(metadata(df, "historical_source", nothing))
+    provenance = historical ? " — Quarantined historical diagnostic" : ""
 
     ticks = df[!, :tick]
     walkers = Int.(df[!, :best_walker])
@@ -116,7 +133,7 @@ function build_dashboard(df::DataFrame; firing=nothing, use_cuda::Bool=true)
         tick_c,
         walker_c,
         raster.counts;
-        title="SNN Routing Path Over Time$(gpu_label)",
+        title="SNN Routing Path Over Time$(gpu_label)$(provenance)",
         xlabel=SV.pretty_column("tick"),
         ylabel=SV.pretty_column("best_walker"),
         # GR heatmaps cannot use ylims=(2047, 0) (GKS memory error). yflip
@@ -181,8 +198,7 @@ function main()
     output_file = output_path()
     firing_file = latent_path()
 
-    df = load_tick_data(input_file)
-    firing = load_firing_weights(firing_file, nrow(df))
+    df, firing = load_dashboard_inputs(input_file, firing_file)
     fig = build_dashboard(df; firing=firing)
     savefig(fig, output_file)
 

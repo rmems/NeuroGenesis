@@ -43,7 +43,9 @@ opposite checkout convention. Row counts exclude CSV headers.
 - **English and math/logic tick logs.** Each line contains `tick` (step number),
   `best_walker` (index) and `elapsed_us` (microseconds, timing scope unknown).
   The math/logic file is the default for `plot_latent_space.jl` and a raster
-  test input. Neither filename verifies a prompt, checkpoint or exporter.
+  test input. The plot labels a historical diagnostic whenever the tick log
+  or the optional firing data matches the inventory. Neither filename verifies
+  a prompt, checkpoint or exporter.
   For both logs and the latent file, the actual producer revision, host/GPU,
   capture date, run configuration, seeds and measured versus synthetic input
   lineage are unknown.

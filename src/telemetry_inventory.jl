@@ -2,7 +2,8 @@
 # without loading the plotting or regression packages.
 module TelemetryInventory
 
-using CodecZlib: GzipDecompressor
+using CodecZlib: GzipDecompressorStream
+using Mmap: mmap
 using SHA: sha256
 using TOML: parsefile
 
@@ -35,10 +36,42 @@ end
 # prevent a second layer of automatic decoding after the digest check.
 is_gzip(bytes) = length(bytes) >= 2 && bytes[1] == 0x1f && bytes[2] == 0x8b
 
+# Keep the checked bytes independent of later edits to the source. Large
+# captures spill to a private file instead of growing a second heap buffer.
+function snapshot_bytes(input::IO)
+    buffer = Vector{UInt8}(undef, 64 * 1024)
+    n = readbytes!(input, buffer)
+    eof(input) && return resize!(buffer, n)
+
+    path, snapshot = mktemp()
+    try
+        while n > 0
+            write(snapshot, view(buffer, 1:n))
+            n = readbytes!(input, buffer)
+        end
+        seekstart(snapshot)
+        return mmap(snapshot)
+    finally
+        close(snapshot)
+        # Windows keeps the mapped file open until GC. mktemp registers
+        # it for cleanup at process exit. Unix can unlink it immediately.
+        Sys.iswindows() || rm(path; force=true)
+    end
+end
+
 function telemetry_bytes(path::AbstractString)
-    bytes = read(path)
-    is_gzip(bytes) || return bytes
-    payload = transcode(GzipDecompressor, bytes)
+    isfile(path) || throw(ArgumentError("Telemetry file not found: $path"))
+    payload = open(path) do io
+        compressed = is_gzip(read(io, 2))
+        seekstart(io)
+        compressed || return snapshot_bytes(io)
+        stream = GzipDecompressorStream(io)
+        try
+            return snapshot_bytes(stream)
+        finally
+            close(stream)
+        end
+    end
     is_gzip(payload) && throw(ArgumentError("Nested gzip input is unsupported: $path"))
     return payload
 end
@@ -48,6 +81,7 @@ function historical_source(path::AbstractString, bytes=telemetry_bytes(path))
     index = quarantine_index()
     matched = get(index, bytes2hex(sha256(bytes)), nothing)
     matched === nothing || return matched
+    isfile(path) || throw(ArgumentError("Telemetry file not found: $path"))
     for original in unique(values(index))
         samefile(path, joinpath(ROOT, original)) && return original
     end
