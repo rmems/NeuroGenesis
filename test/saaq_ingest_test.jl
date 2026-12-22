@@ -87,6 +87,8 @@ end
         @test warnings.severity == ["info", "info"]
         html = Dashboard.build_dashboard_html(runs, metrics, warnings; date_label="fixture")
         md = Dashboard.build_summary_md(runs, metrics, warnings; date_label="fixture")
+        @test occursin("<td>blk.0</td>", html)
+        @test occursin("`blk.0`", md)
         @test occursin("a|b &lt; c", html)
         @test occursin("a\\|b < c", md)
 

@@ -348,6 +348,7 @@ function build_dashboard_html(runs_df, metrics_df, warnings_df; date_label, heat
           <th>Category</th>
           <th>Message</th>
           <th>Severity</th>
+          <th>Tensor</th>
         </tr>
         </thead>
         <tbody>
@@ -355,7 +356,7 @@ function build_dashboard_html(runs_df, metrics_df, warnings_df; date_label, heat
         for row in eachrow(warnings_df)
             write(buf, "<tr>")
             write(buf, "<td><code>$(html_escape(row.run_id))</code></td>")
-            for value in (row.warning_category, row.warning_message, row.severity)
+            for value in (row.warning_category, row.warning_message, row.severity, get(row, :tensor_name, missing))
                 write(buf, "<td>$(html_escape(coalesce(value, "—")))</td>")
             end
             write(buf, "</tr>\n")
@@ -403,10 +404,10 @@ function build_summary_md(runs_df, metrics_df, warnings_df; date_label)
 
     if nrow(warnings_df) > 0
         write(buf, "## Warnings\n\n")
-        write(buf, "| Run ID | Category | Message | Severity |\n")
-        write(buf, "|---|---|---|---|\n")
+        write(buf, "| Run ID | Category | Message | Severity | Tensor |\n")
+        write(buf, "|---|---|---|---|---|\n")
         for row in eachrow(warnings_df)
-            fields = (row.run_id, row.warning_category, row.warning_message, row.severity)
+            fields = (row.run_id, row.warning_category, row.warning_message, row.severity, get(row, :tensor_name, missing))
             cells = [md_cell_escape(coalesce(value, "—")) for value in fields]
             write(buf, "| `", join(cells, "` | `"), "` |\n")
         end
