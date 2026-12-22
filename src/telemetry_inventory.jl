@@ -30,20 +30,26 @@ function quarantine_index(path::AbstractString = INVENTORY_PATH)
     return index
 end
 
+"""Identify a historical snapshot by digest or reserved location, including renamed copies."""
+function historical_source(path::AbstractString, bytes=read(path))
+    index = quarantine_index()
+    matched = get(index, bytes2hex(sha256(bytes)), nothing)
+    matched === nothing || return matched
+    for original in unique(values(index))
+        samefile(path, joinpath(ROOT, original)) && return original
+    end
+    return nothing
+end
+
 """
 Return the exact bytes checked for discovery. A non-match says nothing about
 the input's provenance, rights or eligibility for training.
 """
 function discovery_input(path::AbstractString)
-    index = quarantine_index()
     bytes = read(path)
-    digest = bytes2hex(sha256(bytes))
-    for (blocked, original) in index
-        # Also reserve the historical locations if their contents change locally.
-        if digest == blocked || samefile(path, joinpath(ROOT, original))
-            throw(ArgumentError("$path is quarantined historical data ($original). See data/README.md."))
-        end
-    end
+    original = historical_source(path, bytes)
+    original === nothing ||
+        throw(ArgumentError("$path is quarantined historical data ($original). See data/README.md."))
     return bytes
 end
 
