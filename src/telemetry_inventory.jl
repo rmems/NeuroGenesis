@@ -53,9 +53,14 @@ function snapshot_bytes(input::IO)
         return mmap(snapshot)
     finally
         close(snapshot)
-        # Windows keeps the mapped file open until GC. mktemp registers
-        # it for cleanup at process exit. Unix can unlink it immediately.
-        Sys.iswindows() || rm(path; force=true)
+        if Sys.iswindows()
+            # Windows refuses unlink on an active mapping. Request deletion
+            # on close so storage is released with the last mapped view.
+            fs = Base.Filesystem
+            close(fs.open(path, fs.JL_O_RDONLY | fs.JL_O_TEMPORARY))
+        else
+            rm(path; force=true)
+        end
     end
 end
 
