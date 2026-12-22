@@ -20,3 +20,18 @@ digest neither reproduces a measurement nor grants permission to train.
 then index order, with at most 100 trials per family. IDs are local to a run.
 Keep the run seed with the plan. Never split data by round alone because a
 new round with the same seed repeats the original scenarios.
+
+## Reference replay
+
+With `SYNTHETIC_FACTORY` set, the test also runs `replay_reference(path)`.
+Use a trusted local Git checkout on Linux with Python 3.12+ and Git available.
+The adapter executes that checkout's code. The digest checks for measurement
+drift and is not a sandbox. No provider, external runtime, or GPU is needed.
+
+Julia sends the ordered plan to a single isolated Python process. The adapter
+uses the existing reference generator and oracle, validates each verdict and
+reproduces each measurement. It records the current commit but leaves dirty
+state unknown. Julia compares every other field with the pinned originals,
+including the two rejected cases. Neither the original rows nor the source
+repo are modified. Replaying the same engine is a migration test, not
+independent physical validation.

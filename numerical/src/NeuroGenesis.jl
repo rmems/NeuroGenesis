@@ -3,7 +3,7 @@ module NeuroGenesis
 using JSON
 using SHA
 
-export trial_plan, golden_records
+export trial_plan, golden_records, replay_reference
 
 const FAMILIES = (
     "spike-encoder-equivalence-pairs",
@@ -41,5 +41,6 @@ function trial_plan(seed::Integer; count::Integer=4, round::Integer=1)
 end
 
 include("golden.jl")
+include("replay.jl")
 
 end

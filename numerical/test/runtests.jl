@@ -41,3 +41,5 @@ if haskey(ENV, "SYNTHETIC_FACTORY")
         @test all(r -> !r["validation"]["publishable"], rows)
     end
 end
+
+include("replay.jl")

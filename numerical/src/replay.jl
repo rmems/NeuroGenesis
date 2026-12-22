@@ -1,0 +1,50 @@
+const ADAPTER = joinpath(@__DIR__, "..", "adapter", "factory.py")
+
+# Only fresh output from our adapter reaches this function. Validate again on
+# the receiving side without recomputing Python's canonical JSON in Julia.
+function receive(lines, plan)
+    length(lines) == length(plan) || error("incomplete or extra reference output")
+    map(lines, plan) do line, t
+        row = JSON.parse(line; duplicate_keys=:error)
+        check_identity(row, t)
+        verdict = row["validation"]
+        verdict["status"] in ("accepted", "rejected") && verdict["publishable"] === false ||
+            error("unexpected disposition for $(t.id)")
+        row
+    end
+end
+
+function reference_run(factory, seed; count=4, round=1)
+    plan = trial_plan(seed; count, round)
+    request = JSON.json((; seed, round, module_digest=REFERENCE_MODULE,
+                         trials=[(t.family, t.index) for t in plan]))
+    cmd = `python3 -I -B $ADAPTER $(realpath(factory))`
+    # Wait for a successful subprocess exit before making any results visible.
+    receive(readlines(pipeline(cmd; stdin=IOBuffer(request))), plan)
+end
+
+function compare_reference(original, regenerated)
+    length(original) == length(regenerated) || error("run length changed")
+    for (old, fresh) in zip(original, regenerated)
+        # The live oracle identifies today's checkout. Check every other field,
+        # including the original rejection reasons, hashes, units and stages.
+        expected = deepcopy(old)
+        expected["oracle"]["commit"] = fresh["oracle"]["commit"]
+        isequal(expected, fresh) || error("reference drift for " * old["id"])
+    end
+    nothing
+end
+
+"""
+    replay_reference(factory)
+
+Regenerate the pinned 20-record plan with the existing Python measurement
+engine and check receiver parity. Returns the original envelopes, preserving
+their historical provenance. Requires a trusted POSIX Factory checkout.
+"""
+function replay_reference(factory)
+    original = golden_records(factory)
+    regenerated = reference_run(factory, 20260823)
+    compare_reference(original, regenerated)
+    original
+end
