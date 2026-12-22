@@ -232,6 +232,8 @@ end
     no_time = copy(valid)
     no_time.timestamp_ms = [0, missing, 200]
     @test_throws "timestamp_ms at row 2" summarise_run(no_time, run, :delta, nothing)
+    unordered = valid[[1, 3, 2], :]
+    @test_throws "run sample: timestamp_ms must be in increasing order" summarise_run(unordered, run, :delta, :entropy)
     duplicate = valid[[1, 1, 3], :]
     @test_throws "duplicate timestamp_ms" summarise_run(duplicate, run, :delta, nothing)
     @test_throws "off: duplicate timestamp_ms" pairwise_summary(duplicate, valid, :delta, nothing)

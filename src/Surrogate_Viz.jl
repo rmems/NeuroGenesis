@@ -119,6 +119,7 @@ function summarise_run(df::DataFrame, run::Dict{String,<:Any}, delta_col::Symbol
 
     source = "summarise_run: run $(run["id"])"
     _validate_summary_input(df, delta_col, entropy_col, source)
+    issorted(df.timestamp_ms) || error("$source: timestamp_ms must be in increasing order")
     delta_values = to_float64_vec(df[!, delta_col])
     isempty(delta_values) && error("summarise_run: column $(delta_col) is empty after dropping missing values for run $(run["id"])")
 
