@@ -16,10 +16,10 @@ using Pkg
 
 const REPO_ROOT = normpath(joinpath(@__DIR__, ".."))
 
-# Scripts that pull in src/Surrogate_Viz.jl and alias it as SV. Listing them
+# Scripts that load Surrogate_Viz and alias it as SV. Listing them
 # explicitly means dropping the binding is a failure, not a silently skipped
 # assertion. import_corinth_runs.jl is deliberately absent — it has no SV.
-const SCRIPTS_BINDING_SV = Set(["SAAQ_latent_discovery.jl"])
+const SCRIPTS_BINDING_SV = Set(["SAAQ_latent_discovery.jl", "plot_saaq1_5_validation.jl"])
 
 """
     smoke_include(relpath) -> (Module, before, after)
@@ -56,6 +56,65 @@ function smoke_include(relpath::AbstractString)
     return sandbox, before, after
 end
 
+function check_validation_dashboard(m)
+    data = joinpath(REPO_ROOT, "data")
+    path = joinpath(data, "math_logic_tick_telemetry.txt")
+    ticks = m.load_tick_data(path)
+    @test length(ticks.tick) == count(!isempty, eachline(path)) == 10_000
+    @test ticks.tick == 1:10_000
+    @test all(col -> all(ismissing, ticks[!, col]), m.HARDWARE_CHANNELS)
+
+    latent = m.load_latent_data(joinpath(data, "snn_latent_telemetry.csv"))
+    @test !hasproperty(latent, :tick)
+    fig = m.build_dashboard(latent, ticks)
+    @test length(fig.subplots) == 4
+    @test fig[1][1][:y] == latent.saaq_delta_q_target
+    @test fig[1][:yaxis][:guide] == m.SV.pretty_column(:saaq_delta_q_target)
+    @test !occursin("1.5", fig[1][:title])
+    for i in 1:3
+        @test fig[i][1][:x] == latent.timestamp_ms
+        @test fig[i][:xaxis][:guide] == m.SV.pretty_column(:timestamp_ms)
+    end
+    @test fig[4][1][:x] == ticks.tick
+    @test fig[4][:xaxis][:guide] == m.SV.pretty_column(:tick)
+
+    mktempdir() do dir
+        tick_path = joinpath(dir, "ticks.txt")
+        write(tick_path, """
+            tick=5 best_walker=42 elapsed_us=123
+            tick=6 best_walker=7 elapsed_us=456 gpu_temp_c=60 gpu_power_w=2.5e2 cpu_tctl_c=77.5 cpu_package_power_w=0
+            """)
+        mixed = m.load_tick_data(tick_path)
+        @test mixed.best_walker == [42, 7]
+        @test mixed.elapsed_us == [123, 456]
+        @test isequal(mixed.gpu_temp_c, [missing, 60.0])
+        @test isequal(mixed.gpu_power_w, [missing, 250.0])
+        @test isequal(mixed.cpu_tctl_c, [missing, 77.5])
+        @test isequal(mixed.cpu_package_power_w, [missing, 0.0])
+
+        latent_path = joinpath(dir, "latent.csv")
+        write(latent_path, """
+            timestamp_ms,avg_pop_firing_rate_hz,routing_entropy,saaq_delta_q_target,saaq_delta_q_v15_target,gpu_temp_c
+            100.5,10,0.8,9,0.2,55
+            100.1,12,0.7,8,0.1,54
+            """)
+        dual = m.load_latent_data(latent_path)
+        fig = m.build_dashboard(dual, mixed)
+        @test fig[1][:yaxis][:guide] == m.SV.pretty_column(:saaq_delta_q_v15_target)
+        @test occursin("1.5", fig[1][:title])
+        @test fig[1][1][:x] == [100.1, 100.5]
+        @test fig[1][1][:y] == [0.1, 0.2]
+        @test fig[5][1][:x] == dual.timestamp_ms
+        @test fig[6][1][:x] == mixed.tick
+        @test isequal(fig[6][1][:y], [NaN, 60.0])
+
+        # A present but empty v1.5 target must not silently display the older target.
+        dual.saaq_delta_q_v15_target = [missing, missing]
+        @test_throws ErrorException m.build_dashboard(dual, mixed)
+        @test_throws ErrorException m.build_dashboard(dual[:, 1:3], mixed)
+    end
+end
+
 @testset "root scripts load without executing main()" begin
     # `PROGRAM_FILE` is the test runner, never the script under test, so the
     # `abspath(PROGRAM_FILE) == @__FILE__` guard in each script must be false
@@ -65,6 +124,7 @@ end
         "import_corinth_runs.jl",
         "SAAQ_latent_discovery.jl",
         "SAAQ_quality_discovery.jl",
+        "plot_saaq1_5_validation.jl",
     )
         @testset "$script" begin
             # Assign outside @test so a load failure surfaces as one error on
@@ -96,6 +156,10 @@ end
                 @test isdefined(m, :Surrogate_Viz)
                 @test getfield(m, :SV) === getfield(m, :Surrogate_Viz)
             end
+            if script == "plot_saaq1_5_validation.jl"
+                # The sandbox's methods were defined during this testset.
+                Base.invokelatest(check_validation_dashboard, m)
+            end
         end
     end
 end
@@ -109,6 +173,7 @@ end
         "import_corinth_runs.jl",
         "SAAQ_latent_discovery.jl",
         "SAAQ_quality_discovery.jl",
+        "plot_saaq1_5_validation.jl",
         "plot_latent_space.jl",
     )
         src = read(joinpath(REPO_ROOT, script), String)
@@ -129,6 +194,7 @@ end
         "import_corinth_runs.jl",
         "SAAQ_latent_discovery.jl",
         "SAAQ_quality_discovery.jl",
+        "plot_saaq1_5_validation.jl",
     )
         src = read(joinpath(REPO_ROOT, script), String)
         @test !occursin("Base.PkgId", src)
