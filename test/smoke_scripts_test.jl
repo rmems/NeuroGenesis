@@ -164,6 +164,18 @@ function check_validation_dashboard(m)
         @test isequal(target[:y], [NaN, 0.2, NaN])
         @test target[:markershape] == :circle
 
+        # A malformed v1.5 sample leaves a gap without switching to the older target.
+        write(latent_path, """
+            timestamp_ms,avg_pop_firing_rate_hz,routing_entropy,saaq_delta_q_target,saaq_delta_q_v15_target
+            1,10,0.7,0.7,0.2
+            3,12,0.8,0.8,NA
+            8,13,0.9,0.9,0.3
+            """)
+        partial = @test_logs (:warn, r"Invalid target") m.load_latent_data(latent_path)
+        partial_fig = m.build_dashboard(partial, mixed)
+        @test partial_fig[1][1][:x] == [1, 3, 8]
+        @test isequal(partial_fig[1][1][:y], [0.2, NaN, 0.3])
+
         # A present but empty v1.5 target must not silently display the older target.
         dual.saaq_delta_q_v15_target = [missing, missing]
         @test_throws ErrorException m.build_dashboard(dual, mixed)

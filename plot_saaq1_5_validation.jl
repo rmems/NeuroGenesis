@@ -65,7 +65,7 @@ end
 
 output_path() = length(ARGS) >= 3 ? ARGS[3] : default_dashboard_path()
 
-function hardware_reading(raw)
+function numeric_reading(raw)
     value = raw isa AbstractString ? tryparse(Float64, raw) : raw
     return SV.is_finite_visual(value) ? Float64(value) : missing
 end
@@ -81,13 +81,15 @@ function load_latent_data(path::AbstractString)
     all(t -> t isa Real && !(t isa Bool) && isfinite(t), df.timestamp_ms) ||
         error("Expected finite numeric timestamp_ms values in $path")
 
-    # A single non-numeric token can make CSV infer strings for a whole sensor.
-    for channel in HARDWARE_CHANNELS
+    # A single non-numeric token can make CSV infer strings for a whole column.
+    delta = SV.detect_delta_column([df])
+    for channel in (delta, HARDWARE_CHANNELS...)
         hasproperty(df, channel) || continue
         raw = df[!, channel]
-        readings = hardware_reading.(raw)
+        readings = numeric_reading.(raw)
         invalid = count(ismissing, readings) - count(ismissing, raw)
-        invalid > 0 && @warn "Invalid hardware readings treated as missing" invalid channel path
+        kind = channel == delta ? "target" : "hardware"
+        invalid > 0 && @warn "Invalid $kind readings treated as missing" invalid channel path
         df[!, channel] = readings
     end
 
@@ -131,7 +133,7 @@ function load_tick_data(path::AbstractString)
             length(parts) == 2 || continue
             channel = findfirst(c -> string(c) == parts[1], HARDWARE_CHANNELS)
             isnothing(channel) && continue
-            value = hardware_reading(parts[2])
+            value = numeric_reading(parts[2])
             if ismissing(value)
                 invalid += 1
             else
