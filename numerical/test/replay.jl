@@ -33,6 +33,7 @@ if haskey(ENV, "SYNTHETIC_FACTORY")
     @testset "live five-family reference replay" begin
         factory = ENV["SYNTHETIC_FACTORY"]
         original = golden_records(factory)
+        @test_throws "revision changed during replay" NeuroGenesis.check_revision(factory, repeat("0", 40))
         mktempdir() do dir
             withenv("GIT_DIR"=>dir, "GIT_WORK_TREE"=>dir) do
                 @test replay_reference(factory) == original

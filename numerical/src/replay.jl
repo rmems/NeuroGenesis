@@ -16,12 +16,20 @@ function receive(lines, plan)
     end
 end
 
+function factory_revision(root)
+    LibGit2.with(LibGit2.GitRepo(root)) do repo
+        string(LibGit2.head_oid(repo))
+    end
+end
+
+function check_revision(root, expected)
+    factory_revision(root) == expected || error("Factory revision changed during replay")
+end
+
 function reference_run(factory, seed; count=4, round=1)
     plan = trial_plan(seed; count, round)
     root = realpath(factory)
-    commit = LibGit2.with(LibGit2.GitRepo(root)) do repo
-        string(LibGit2.head_oid(repo))
-    end
+    commit = factory_revision(root)
     request = JSON.json((; seed, round, commit, module_digest=REFERENCE_MODULE,
                          trials=[(t.family, t.index) for t in plan]))
     # Factory's own revision checks must also use the selected checkout.
@@ -31,6 +39,7 @@ function reference_run(factory, seed; count=4, round=1)
                  "GIT_ALTERNATE_OBJECT_DIRECTORIES"=>nothing)
     # Wait for a successful subprocess exit before making any results visible.
     lines = readlines(pipeline(cmd; stdin=IOBuffer(request), stderr=stderr))
+    check_revision(root, commit)
     rows = receive(lines, plan)
     all(row -> row["oracle"]["commit"] == commit, rows) || error("Factory revision mismatch")
     return rows
