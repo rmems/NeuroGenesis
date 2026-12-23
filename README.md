@@ -80,6 +80,7 @@ Select the active model at runtime with the `MODEL` env var, e.g.
 Surrogate_Viz.jl/
 ├── src/
 │   ├── Surrogate_Viz.jl          # Main module: includes, exports, paired-run logic
+│   ├── telemetry_inventory.jl    # Historical input checks for discovery scripts
 │   ├── backend.jl                # ComputeBackend abstraction (CPUBackend / CUDABackend)
 │   ├── kernels.jl                # CPU dispatch targets for compute kernels
 │   ├── cuda_backend.jl           # CUDA-backed implementations via runtime loading
@@ -100,12 +101,16 @@ Surrogate_Viz.jl/
 │       └── grok_ozempic/         # Grok-ozempic synthetic fixture bundles
 ├── docs/
 │   └── validation.md             # Smoke-test commands for CI
-├── data/                         # (gitignored) model checkpoints + imported runs
-│   # (cleaned per GH#40 / MET-115, Grok Build 0.1 model): unused GGUF-style
-│   # placeholder folders deleted. Active data lives under data/corinth_runs/<slug>/
-│   # (populated by import_corinth_runs.jl) and outputs/<slug>/{dashboards,sr_results}/.
-│   # See .gitignore and the post-#38 hygiene decision for details.
-│   # Only .gitkeep or minimal files were present in the removed placeholders.
+├── data/                         # Tracked history alongside ignored local inputs
+│   ├── README.md                 # Provenance, units and missing evidence
+│   ├── telemetry_inventory.toml  # SHA-256 quarantine inventory
+│   ├── hardware_telemetry.csv
+│   ├── snn_latent_telemetry.csv  # Legacy latent input
+│   ├── english_snn_tick_telemetry.txt
+│   ├── math_logic_tick_telemetry.txt
+│   └── corinth_runs/
+│       ├── imported_runs_index.csv        # Tracked historical snapshot
+│       └── imported_runs_index.local.csv  # Generated locally, gitignored
 ├── outputs/                      # (gitignored) generated dashboards + SR results
 │   # Cleaned per GH#40 / MET-115 (Grok Build 0.1 model): GGUF-style dupe
 │   # placeholder folders removed (they contained only .gitkeep). Results now
@@ -135,10 +140,9 @@ Surrogate_Viz.jl/
 │   └── marco_nano_base_q8_0/
 │       ├── dashboards/
 │       └── sr_results/
-├── SAAQ_discovery.jl             # SR.jl prototype over hardware telemetry
-│                                 # (synthetic SNN proxy + constructed target —
-│                                 #  see its header; not evidence about the SNN)
-├── SAAQ_latent_discovery.jl      # SR.jl over 508-neuron latent telemetry
+├── SAAQ_discovery.jl             # Hardware prototype with a synthetic SNN proxy
+├── SAAQ_latent_discovery.jl      # Imported per-run latent telemetry
+├── SAAQ_quality_discovery.jl     # External quality target from a sweep CSV
 ├── plot_saaq1_5_validation.jl    # SAAQ 1.5 paired-run validation dashboard
 ├── plot_latent_space.jl          # Latent space exploration plot
 ├── compare_full_lineup_saaq1_5.jl
@@ -146,6 +150,53 @@ Surrogate_Viz.jl/
 ├── import_corinth_runs.jl
 └── Project.toml
 ```
+
+## Data provenance
+
+The four tracked telemetry files and the import index are **quarantined**.
+Keep them out of discovery, SAAQ comparisons, scientific claims and training
+exports. See the [data inventory](data/README.md) for sources, units, hashes
+and gaps in the historical record. The synthetic bundle fixtures are separate.
+
+[.gitignore](.gitignore) excludes local run directories, `data/selected_runs.toml`
+and GGUF checkpoint directory contents. It allows the import index and
+`.gitkeep` placeholders. Files directly under `data/` are generally trackable.
+
+## Discovery drivers
+
+Use independently documented inputs. All three drivers reject quarantined
+files by content, including renamed copies and LF or CRLF checkouts. Passing
+this check does not establish rights or scientific validity.
+
+Run from the repository root after setup. These examples skip the search.
+Set `SR_ITERATIONS` to a positive count for regression (default 30).
+
+```bash
+TELEMETRY_PATH=/path/to/hardware.csv SR_ITERATIONS=0 julia --project=. SAAQ_discovery.jl
+RUN_ID=your_imported_run_id SR_ITERATIONS=0 julia --project=. SAAQ_latent_discovery.jl
+QUALITY_CSV=/path/to/sweep.csv SR_ITERATIONS=0 julia --project=. SAAQ_quality_discovery.jl
+```
+
+- **Hardware** requires `TELEMETRY_PATH`. It uses `gpu_temp_c` as a synthetic
+  firing-rate proxy and builds a target from `gpu_power_w` and
+  `cpu_package_power_w`. This exercises the pipeline only. `ROW_LIMIT`
+  defaults to 1,000.
+- **Latent** reads `latent_telemetry.csv` from [imported runs](#importing-corinth-canal-runs)
+  listed in `data/selected_runs.toml`. Use `RUN_ID` or filter by `MODEL`,
+  `CAMPAIGN`, `CONDITION`, `REPEAT_IDX`, `TELEMETRY_SOURCE` and `RULE`.
+  Without filters it selects every listed run. Fitting `saaq_delta_q_target`
+  can reproduce a generating rule without measuring quantization quality.
+  Results go to `outputs/<model>/sr_results/<run_id>/`.
+- **Quality** reads an external sweep such as the output of
+  `grok-ozempic/scripts/grok1_tau_quality_sweep.py`. Defaults are
+  `TARGET_COL=reconstruction_cosine` and `FEATURE_COLS=gif_threshold,rms,kurtosis,mean_abs,std`.
+  Set `OUT_DIR` to a subdirectory of this checkout's `outputs/`, for example
+  `outputs/my-sweep`. Relative paths start at the repository root. The default
+  is `outputs/quality_discovery/<csv-stem>/`. Use regular directories and files
+  for these results. The driver rejects symbolic links in the output path.
+
+Latent and quality dry runs still write `sr_manifest.json`. Use a fresh
+quality output directory because the driver clears any old `pareto_front.csv`.
 
 ## Compute Backend
 
@@ -301,8 +352,8 @@ runs_df, metrics_df, issues_df = normalize_grok_ozempic_dir("path/to/bundles/")
 | Plots / dashboards / exploratory notes   | `Surrogate_Viz.jl` |
 | `pareto_front.csv` + PNG artifacts       | `Surrogate_Viz.jl/outputs/` |
 
-**One-way data flow:** simulator outputs land under
-`data/<model>/` in this repo; generated artifacts live under
+**One-way data flow:** imported simulator runs land under
+`data/corinth_runs/<model>/` in this repo. Generated artifacts live under
 `outputs/<model>/{dashboards,sr_results}/`. Never edit simulator code or
 commit raw simulator CSVs from this side.
 
@@ -337,7 +388,8 @@ with:
 julia import_corinth_runs.jl
 ```
 
-Imports prefer symlinks for the three source files
+Imports write `data/corinth_runs/imported_runs_index.local.csv` and leave the
+historical `imported_runs_index.csv` intact. They prefer symlinks for the three source files
 (`latent_telemetry.csv`, `tick_telemetry.txt`, `summary.json`) and fall
 back to copies if symlinks are unavailable. Re-import in overwrite mode
 with `FORCE_IMPORT=true julia import_corinth_runs.jl`.

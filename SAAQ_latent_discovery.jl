@@ -21,6 +21,7 @@ using CSV
 using DataFrames
 using TOML
 import SymbolicRegression
+include(joinpath(@__DIR__, "src", "telemetry_inventory.jl"))
 include(joinpath(@__DIR__, "src", "Surrogate_Viz.jl"))
 # Resolve from the including module, not Main: the include above defines
 # Surrogate_Viz *here*, so reading it from Main only works when Main happens to
@@ -98,6 +99,12 @@ function build_feature_matrix(df::DataFrame, features::Vector{Symbol}, target::S
     X = Matrix{Float64}(hcat((Float64.(df[!, col]) for col in features)...))'
     y = Float64.(df[!, target])
     return X, y
+end
+
+function load_latent_features(csv_path::AbstractString)
+    df = CSV.read(TelemetryInventory.discovery_input(csv_path), DataFrame)
+    validate_columns(df, REQUIRED_COLS)
+    return build_feature_matrix(df, FEATURE_COLS, TARGET_COL)
 end
 
 function sr_output_dir(run::Dict{String,<:Any})
@@ -182,10 +189,7 @@ function main()
             continue
         end
 
-        df = CSV.read(csv_path, DataFrame)
-        validate_columns(df, REQUIRED_COLS)
-
-        X, y = build_feature_matrix(df, FEATURE_COLS, TARGET_COL)
+        X, y = load_latent_features(csv_path)
         println("Feature matrix: $(size(X)) rows=$(size(X, 2)), features=$(size(X, 1))")
         println("Target vector: $(length(y)) samples")
 

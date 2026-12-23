@@ -14,7 +14,8 @@ using TOML
 const REPO_ROOT = @__DIR__
 const SELECTED_RUNS_PATH = joinpath(REPO_ROOT, "data", "selected_runs.toml")
 const IMPORT_ROOT = joinpath(REPO_ROOT, "data", "corinth_runs")
-const INDEX_PATH = joinpath(IMPORT_ROOT, "imported_runs_index.csv")
+# The unsuffixed index is a tracked historical snapshot.
+const INDEX_PATH = joinpath(IMPORT_ROOT, "imported_runs_index.local.csv")
 const IMPORT_FILES = [
     ("latent_telemetry_csv", "latent_telemetry.csv"),
     ("tick_telemetry_txt", "tick_telemetry.txt"),

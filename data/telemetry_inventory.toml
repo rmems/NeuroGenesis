@@ -1,0 +1,54 @@
+# Historical data only. See README.md for evidence, units and unknowns.
+# Paths are repo-relative. bytes and sha256 refer to the committed contents.
+# sha256_alt_eol covers the same text checked out with the other line ending.
+schema_version = 1
+
+[[files]]
+path = "data/hardware_telemetry.csv"
+kind = "reported_hardware_measurement"
+status = "quarantined"
+rows = 2000
+bytes = 85633
+git_eol = "LF"
+sha256 = "79be5d2b8420b324105332e29770b1f794ec9aac47b5eccb14492b59df348c0b"
+sha256_alt_eol = "bc00a544327aa630711ad653f62f30ee118102d00c75062e8b11ba7790ab4674"
+
+[[files]]
+path = "data/snn_latent_telemetry.csv"
+kind = "legacy_latent"
+status = "quarantined"
+rows = 2000
+bytes = 119634
+git_eol = "LF"
+sha256 = "fe9d51a8253ad5b236405607fb86e3ad3c0937abd60a91810ba3d14746eff101"
+sha256_alt_eol = "d11eda154e7c58cd5b53edaf6b18bac73602fd5cd5e067d1db47449224fee964"
+
+[[files]]
+path = "data/english_snn_tick_telemetry.txt"
+kind = "tick_log"
+status = "quarantined"
+rows = 10000
+bytes = 408895
+git_eol = "LF"
+sha256 = "c7767fa7bd8437305235829afbe80f756d3f28ce7c61573982da2d8b36fd1a97"
+sha256_alt_eol = "961319dcf16d2ec8314eb193286037c07ec448bea0fa95191f1de865817dd33f"
+
+[[files]]
+path = "data/math_logic_tick_telemetry.txt"
+kind = "tick_log"
+status = "quarantined"
+rows = 10000
+bytes = 409591
+git_eol = "LF"
+sha256 = "9a7f9a187fecd89e882366279c6cfd941ea0bf5fab62df7a4609a121f76675a2"
+sha256_alt_eol = "b917f987b72600936d658e4a6d4594c58af8b0744b928e6cc2ea09d14370ab37"
+
+[[files]]
+path = "data/corinth_runs/imported_runs_index.csv"
+kind = "derived_import_index"
+status = "quarantined"
+rows = 24
+bytes = 4288
+git_eol = "CRLF"
+sha256 = "75093d762c32e8aaf4e8829f7bd7ef07ccc223710c8fc8662dd7a3c26910bf87"
+sha256_alt_eol = "4b877ffb5553c8375a9bbb6dcfb32e0fca964c4ef05bd5cef3b9ec02d54e54a6"

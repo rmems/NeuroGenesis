@@ -11,8 +11,8 @@
 # construction of those same channels — it is a pipeline exercise, not evidence
 # about the SNN.
 #
-# For discovery over real latent telemetry, use SAAQ_latent_discovery.jl, which
-# reads actual per-run corinth-canal data selected from data/selected_runs.toml.
+# Set TELEMETRY_PATH to an independently sourced hardware CSV. The historical
+# inputs listed in data/README.md are quarantined, including for dry runs.
 # ──────────────────────────────────────────────────────────────────────────────
 
 using Pkg
@@ -27,15 +27,14 @@ using SymbolicRegression
 using CSV
 using DataFrames
 
-const REPO_ROOT = @__DIR__
-const TELEMETRY_PATH = joinpath(REPO_ROOT, "data", "hardware_telemetry.csv")
+include(joinpath(@__DIR__, "src", "telemetry_inventory.jl"))
 
 """
 Combined GPU + CPU package watts used as the divisor for the regression target.
 
 **This does not bound the target to [0, 1].** It is a thermal-headroom
-reference, not a hardware maximum, and the data routinely exceeds it. Measured
-against the committed `data/hardware_telemetry.csv` (2000 rows):
+reference, not a hardware maximum. Historical arithmetic on the quarantined
+`data/hardware_telemetry.csv` (2000 rows), for context only:
 
 | | watts | target |
 |---|---|---|
@@ -98,7 +97,7 @@ function build_features(df::DataFrame)
     required = [:gpu_temp_c, :gpu_power_w, :cpu_package_power_w]
     missing_cols = setdiff(required, propertynames(df))
     isempty(missing_cols) || error(
-        "SAAQ_discovery.jl: $(TELEMETRY_PATH) is missing required column(s): " *
+        "SAAQ_discovery.jl: telemetry is missing required column(s): " *
         "$(join(string.(missing_cols), ", ")). Present: $(join(string.(propertynames(df)), ", "))",
     )
 
@@ -128,13 +127,15 @@ function main()
         "SAAQ_discovery.jl: SR_ITERATIONS must be >= 0 (0 means dry run), got $(niterations).",
     )
 
-    isfile(TELEMETRY_PATH) || error(
-        "SAAQ_discovery.jl: telemetry not found at $(TELEMETRY_PATH).",
+    csv_path = get(ENV, "TELEMETRY_PATH", nothing)
+    csv_path === nothing && error(
+        "TELEMETRY_PATH is required. The historical hardware CSV is quarantined. See data/README.md.",
     )
+    isfile(csv_path) || error("SAAQ_discovery.jl: telemetry not found at $(csv_path).")
 
-    println("1. Loading raw hardware telemetry from $(TELEMETRY_PATH)")
-    raw_data = CSV.read(TELEMETRY_PATH, DataFrame)
-    nrow(raw_data) > 0 || error("SAAQ_discovery.jl: no rows in $(TELEMETRY_PATH)")
+    println("1. Loading raw hardware telemetry from $(csv_path)")
+    raw_data = CSV.read(TelemetryInventory.discovery_input(csv_path), DataFrame)
+    nrow(raw_data) > 0 || error("SAAQ_discovery.jl: no rows in $(csv_path)")
     df = first(raw_data, min(row_limit, nrow(raw_data)))
     println("   $(nrow(df)) of $(nrow(raw_data)) rows")
 
