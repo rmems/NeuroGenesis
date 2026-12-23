@@ -137,8 +137,23 @@ end
     end
 end
 
+@testset "Quality output locations" begin
+    outputs = joinpath(ROOT, "outputs")
+    withenv("OUT_DIR"=>nothing) do
+        @test Quality.out_dir_for("input.csv") == joinpath(outputs, "quality_discovery", "input")
+    end
+    withenv("OUT_DIR"=>joinpath("outputs", "custom", "run")) do
+        @test Quality.out_dir_for("input.csv") == joinpath(outputs, "custom", "run")
+    end
+    for invalid in ("", outputs, joinpath(ROOT, "data"))
+        withenv("OUT_DIR"=>invalid) do
+            @test_throws ArgumentError Quality.out_dir_for("input.csv")
+        end
+    end
+end
+
 @testset "Discovery rejects historical inputs before fitting or writing" begin
-    mktempdir() do dir
+    mktempdir(joinpath(ROOT, "outputs")) do dir
         path = joinpath(dir, "external.csv")
         out = joinpath(dir, "results")
         withenv("TELEMETRY_PATH" => path, "QUALITY_CSV" => path, "OUT_DIR" => out,

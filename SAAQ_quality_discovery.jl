@@ -24,7 +24,7 @@
 #   TARGET_COL     default "reconstruction_cosine"
 #   FEATURE_COLS   default "gif_threshold,rms,kurtosis,mean_abs,std"
 #   SR_ITERATIONS  default "30"; 0 = dry run (validate + manifest only)
-#   OUT_DIR        default outputs/quality_discovery/<csv-stem>/
+#   OUT_DIR        a subdirectory of outputs/ (default quality_discovery/<csv-stem>/)
 #
 # IMPORTANT: the discovered formula is *candidate* SAAQ 2.0 evidence only —
 # it must not overwrite the SaaqV1_5SqrtRate coefficients in corinth-canal
@@ -97,13 +97,40 @@ function drop_nonfinite_rows(df::DataFrame, cols::Vector{Symbol})
     return df[keep, :]
 end
 
-function out_dir_for(csv_path::AbstractString)
+function default_output_dir(csv_path::AbstractString)
     stem = splitext(basename(csv_path))[1]
     # Path components must not contain separators or traversal — refuse odd
     # names rather than sanitizing silently.
     (occursin(r"^[A-Za-z0-9._-]+$", stem) && !occursin(r"^\.+$", stem)) ||
         error("CSV basename $(stem) is not a safe output directory component")
     return joinpath(REPO_ROOT, "outputs", "quality_discovery", stem)
+end
+
+function out_dir_for(csv_path::AbstractString)
+    root = joinpath(REPO_ROOT, "outputs")
+    requested = get(ENV, "OUT_DIR") do
+        default_output_dir(csv_path)
+    end
+    isempty(strip(requested)) && throw(ArgumentError("OUT_DIR cannot be empty"))
+    target = abspath(REPO_ROOT, requested)
+    relative = relpath(target, root)
+    parts = splitpath(relative)
+    if isabspath(relative) || isempty(parts) || first(parts) in (".", "..")
+        throw(ArgumentError("OUT_DIR must be a subdirectory of $root"))
+    end
+
+    # Check existing components and output files before clearing an old result.
+    dir = root
+    islink(dir) && throw(ArgumentError("Linked output directory: $dir"))
+    for part in parts
+        dir = joinpath(dir, part)
+        islink(dir) && throw(ArgumentError("Linked output directory: $dir"))
+    end
+    for name in ("sr_manifest.json", "pareto_front.csv")
+        path = joinpath(dir, name)
+        islink(path) && throw(ArgumentError("Linked output file: $path"))
+    end
+    return dir
 end
 
 function write_metadata(out_dir::AbstractString;
@@ -155,8 +182,7 @@ function main()
     println("Feature matrix: $(size(X)) rows=$(size(X, 2)), features=$(size(X, 1))")
     println("Target vector: $(length(y)) samples ($(target_col))")
 
-    # get() would evaluate out_dir_for eagerly even when OUT_DIR is set.
-    out_dir = haskey(ENV, "OUT_DIR") ? ENV["OUT_DIR"] : out_dir_for(csv_path)
+    out_dir = out_dir_for(csv_path)
     # A rerun (or a dry run) must not leave an older pareto_front.csv paired
     # with this run's manifest — clear it before writing new metadata.
     let stale = joinpath(out_dir, "pareto_front.csv")
