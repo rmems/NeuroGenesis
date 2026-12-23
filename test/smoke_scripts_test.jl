@@ -168,13 +168,21 @@ function check_validation_dashboard(m)
         write(latent_path, """
             timestamp_ms,avg_pop_firing_rate_hz,routing_entropy,saaq_delta_q_target,saaq_delta_q_v15_target
             1,10,0.7,0.7,0.2
-            3,12,0.8,0.8,NA
+            3,NA,NA,0.8,NA
             8,13,0.9,0.9,0.3
             """)
-        partial = @test_logs (:warn, r"Invalid target") m.load_latent_data(latent_path)
+        latent_warning = (:warn, r"Invalid latent")
+        partial = @test_logs (:warn, r"Invalid target") latent_warning latent_warning begin
+            m.load_latent_data(latent_path)
+        end
         partial_fig = m.build_dashboard(partial, mixed)
         @test partial_fig[1][1][:x] == [1, 3, 8]
         @test isequal(partial_fig[1][1][:y], [0.2, NaN, 0.3])
+        @test isequal(partial_fig[2][1][:y], [10.0, NaN, 13.0])
+        @test isequal(partial_fig[3][1][:y], [0.7, NaN, 0.9])
+        @test all(i -> partial_fig[i][1][:markershape] == :circle, 1:3)
+        partial.routing_entropy .= missing
+        @test_throws "No finite values in routing_entropy" m.build_dashboard(partial, mixed)
 
         # A present but empty v1.5 target must not silently display the older target.
         dual.saaq_delta_q_v15_target = [missing, missing]

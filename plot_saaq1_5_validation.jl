@@ -16,6 +16,7 @@ const SV = Surrogate_Viz
 include(joinpath(@__DIR__, "src", "telemetry_inventory.jl"))
 
 const HARDWARE_CHANNELS = (:gpu_temp_c, :gpu_power_w, :cpu_tctl_c, :cpu_package_power_w)
+const LATENT_CHANNELS = (:avg_pop_firing_rate_hz, :routing_entropy)
 const TICK_PATTERN = r"^tick=(\d+)\s+best_walker=(\d+)\s+elapsed_us=(\d+)(?:\s+(.*))?$"
 
 # Sourced from the label registry rather than retyped. Previously this list and
@@ -74,7 +75,7 @@ function load_latent_data(path::AbstractString)
     bytes = TelemetryInventory.telemetry_bytes(path)
     historical = TelemetryInventory.historical_source(path, bytes)
     df = CSV.read(bytes, DataFrame)
-    required = [:timestamp_ms, :avg_pop_firing_rate_hz, :routing_entropy]
+    required = [:timestamp_ms, LATENT_CHANNELS...]
     absent = setdiff(required, propertynames(df))
     isempty(absent) || error("Missing required latent columns in $(path): $(join(absent, ", "))")
     nrow(df) > 0 || error("No latent rows found in $(path)")
@@ -83,13 +84,16 @@ function load_latent_data(path::AbstractString)
 
     # A single non-numeric token can make CSV infer strings for a whole column.
     delta = SV.detect_delta_column([df])
-    for channel in (delta, HARDWARE_CHANNELS...)
+    for channel in (delta, LATENT_CHANNELS..., HARDWARE_CHANNELS...)
         hasproperty(df, channel) || continue
         raw = df[!, channel]
         readings = numeric_reading.(raw)
         invalid = count(ismissing, readings) - count(ismissing, raw)
-        kind = channel == delta ? "target" : "hardware"
-        invalid > 0 && @warn "Invalid $kind readings treated as missing" invalid channel path
+        if invalid > 0
+            kind = channel in HARDWARE_CHANNELS ? "hardware" : "latent"
+            channel == delta && (kind = "target")
+            @warn "Invalid $kind readings treated as missing" invalid channel path
+        end
         df[!, channel] = readings
     end
 
@@ -152,7 +156,9 @@ end
 
 function build_dashboard(latent_df::DataFrame, tick_df::DataFrame)
     delta = SV.detect_delta_column([latent_df])
-    any(SV.is_finite_visual, latent_df[!, delta]) || error("No finite values in $(delta)")
+    for channel in (delta, LATENT_CHANNELS...)
+        any(SV.is_finite_visual, latent_df[!, channel]) || error("No finite values in $(channel)")
+    end
     series = delta == :saaq_delta_q_v15_target ? "SAAQ 1.5" : "SAAQ"
     historical_latent = !isnothing(metadata(latent_df, "historical_source", nothing))
     historical_ticks = !isnothing(metadata(tick_df, "historical_source", nothing))
@@ -166,7 +172,7 @@ function build_dashboard(latent_df::DataFrame, tick_df::DataFrame)
             xlabel = SV.pretty_column(:timestamp_ms), xformatter = :plain,
             ylabel = SV.pretty_column(column), title = heading,
             color, lw = 2, legend = false,
-            marker = column == delta ? :circle : :none, markersize = 2, markerstrokewidth = 0,
+            marker = :circle, markersize = 2, markerstrokewidth = 0,
         )
     end
 
