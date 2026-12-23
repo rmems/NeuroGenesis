@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+    branches: [main, 'codex/ng-corpus-*']
   workflow_dispatch:
 
 # SECURITY: default to read-only. cuda-visuals + gpu-preflight tighten further.
@@ -12,6 +12,16 @@ permissions:
   contents: read
 
 jobs:
+  numerical:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: julia-actions/setup-julia@4c0cb0fce8556fdb04a90347310e5db8b1f98fb9 # v2.7.0
+        with:
+          version: "1.12"
+      - name: Test the isolated numerical package
+        run: julia --project=numerical -e 'using Pkg; Pkg.test()'
+
   test-cpu:
     # CPU-only job. This is the one that runs locally on your machine
     # (`julia --project=. -e 'using Pkg; Pkg.test()'`) and on GitHub-hosted
