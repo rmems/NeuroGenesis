@@ -57,6 +57,14 @@ function compare_reference(original, regenerated)
     nothing
 end
 
+function verified_round(factory)
+    original = golden_records(factory)
+    regenerated = reference_run(factory, 20260823)
+    compare_reference(original, regenerated)
+    revision = only(unique(row["oracle"]["commit"] for row in regenerated))
+    return original, revision
+end
+
 """
     replay_reference(factory)
 
@@ -64,9 +72,4 @@ Regenerate the pinned 20-record plan with the existing Python measurement
 engine and check receiver parity. Returns the original envelopes, preserving
 their historical provenance. Requires a trusted POSIX Factory checkout.
 """
-function replay_reference(factory)
-    original = golden_records(factory)
-    regenerated = reference_run(factory, 20260823)
-    compare_reference(original, regenerated)
-    original
-end
+replay_reference(factory) = first(verified_round(factory))

@@ -1,4 +1,11 @@
-# Surrogate_Viz.jl
+# NeuroGenesis
+
+The [numerical package](numerical/README.md) plans seeded experiments, checks
+five Synthetic Factory reference families and produces paired observations
+for offline research. It runs independently of the visualization and symbolic
+search dependencies. The reference simulators still live in Synthetic Factory.
+
+## Surrogate_Viz.jl
 
 Julia-based SymbolicRegression + visualization workbench for
 [corinth-canal](../corinth-canal) SAAQ telemetry. Consumes dual-SAAQ CSVs
