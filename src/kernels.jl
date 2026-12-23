@@ -1,11 +1,10 @@
 using Statistics
 
-function compute_pairwise_deltas(
-    off_col::AbstractVector,
-    on_col::AbstractVector,
-    ::CPUBackend
-)
-    deltas = on_col .- off_col
+function compute_pairwise_deltas(off_col::AbstractVector, on_col::AbstractVector, backend::ComputeBackend)
+    return compute_pairwise_deltas(_paired_difference.(on_col, off_col), backend)
+end
+
+function compute_pairwise_deltas(deltas::AbstractVector, ::CPUBackend)
     return (
         mean_delta = Statistics.mean(deltas),
         max_abs_delta = maximum(abs.(deltas)),
@@ -39,6 +38,17 @@ function compute_run_stats(
     )
 end
 
+"""
+    compute_delta_per_tick([timestamps,] features, backend)
+
+Experimental first differences between adjacent feature rows. With timestamps,
+each difference is aligned to the later row. A single row yields a zero-row
+matrix with the original column count and, if requested, an empty time vector.
+The CPU uses the input arithmetic and the CUDA kernel uses Float32.
+
+SAAQ ΔQ is logged separately by the simulator. The comparison plots read its
+target column directly and do not derive ΔQ from these feature differences.
+"""
 function compute_delta_per_tick(
     features::AbstractMatrix,
     ::CPUBackend
@@ -60,19 +70,15 @@ end
 # callers can pass `backend=CUDABackend()` without manually loading `CUDA` first.
 # When CUDA is installed and functional, they load the extension and dispatch to the
 # GPU implementations; otherwise they fall back to CPUBackend with a warning.
-function compute_pairwise_deltas(
-    off_col::AbstractVector,
-    on_col::AbstractVector,
-    ::CUDABackend
-)
+function compute_pairwise_deltas(deltas::AbstractVector, ::CUDABackend)
     if has_cuda()
         ext = Base.get_extension(@__MODULE__, :CUDABackendExt)
         if ext !== nothing
-            return Base.invokelatest(ext._compute_pairwise_deltas_cuda, off_col, on_col)
+            return Base.invokelatest(ext._compute_pairwise_deltas_cuda, deltas)
         end
     end
     @warn "CUDABackend requested but CUDA unavailable; using CPUBackend"
-    return compute_pairwise_deltas(off_col, on_col, CPUBackend())
+    return compute_pairwise_deltas(deltas, CPUBackend())
 end
 
 function compute_run_stats(
