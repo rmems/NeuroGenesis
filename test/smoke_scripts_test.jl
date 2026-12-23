@@ -95,11 +95,13 @@ function check_validation_dashboard(m)
         @test isequal(mixed.cpu_package_power_w, [missing, 0.0])
 
         write(tick_path, """
-            tick=8 best_walker=42 elapsed_us=100 cpu_package_power_w=24 extra=1 gpu_temp_c=NA gpu_power_w=60
+            cpu_package_power_w=24 elapsed_us=100 tick=8 extra=1 gpu_temp_c=NA best_walker=42 gpu_power_w=60
             invalid
             """)
         reordered = @test_logs (:warn, r"Invalid hardware") (:warn, r"Skipped malformed") m.load_tick_data(tick_path)
         @test only(reordered.tick) == 8
+        @test only(reordered.elapsed_us) == 100
+        @test only(reordered.best_walker) == 42
         @test only(reordered.cpu_package_power_w) == 24
         @test only(reordered.gpu_power_w) == 60
         @test ismissing(only(reordered.gpu_temp_c))
@@ -107,6 +109,9 @@ function check_validation_dashboard(m)
         too_large = big(typemax(Int)) + 1
         write(tick_path, """
             tick=10 best_walker=1 elapsed_us=20 gpu_temp_c=55
+            elapsed_us=10 best_walker=2
+            tick=11 elapsed_us=20 best_walker=-1
+            tick=12 elapsed_us=30 tick=14 best_walker=3
             tick=$too_large best_walker=1 elapsed_us=20
             tick=11 best_walker=$too_large elapsed_us=20
             tick=12 best_walker=1 elapsed_us=$too_large

@@ -17,7 +17,7 @@ include(joinpath(@__DIR__, "src", "telemetry_inventory.jl"))
 
 const HARDWARE_CHANNELS = (:gpu_temp_c, :gpu_power_w, :cpu_tctl_c, :cpu_package_power_w)
 const LATENT_CHANNELS = (:avg_pop_firing_rate_hz, :routing_entropy)
-const TICK_PATTERN = r"^tick=(\d+)\s+best_walker=(\d+)\s+elapsed_us=(\d+)(?:\s+(.*))?$"
+const TICK_FIELDS = ("tick", "best_walker", "elapsed_us")
 
 # Sourced from the label registry rather than retyped. Previously this list and
 # compare_full_lineup_saaq1_5.jl's MODEL_ORDER were byte-identical copies of
@@ -102,6 +102,23 @@ function load_latent_data(path::AbstractString)
     return df
 end
 
+function tick_fields(line)
+    fields = Dict{String,String}()
+    for token in split(line)
+        parts = split(token, '='; limit=2)
+        length(parts) == 2 || continue
+        key, value = parts
+        haskey(fields, key) && return nothing
+        fields[key] = value
+    end
+    required = map(TICK_FIELDS) do key
+        raw = get(fields, key, "")
+        occursin(r"^[0-9]+$", raw) ? tryparse(Int, raw) : nothing
+    end
+    any(isnothing, required) && return nothing
+    return required, fields
+end
+
 function load_tick_data(path::AbstractString)
     ticks = Int[]
     best_walkers = Int[]
@@ -114,35 +131,20 @@ function load_tick_data(path::AbstractString)
     skipped = 0
     for line in eachline(IOBuffer(bytes))
         isempty(strip(line)) && continue
-        m = match(TICK_PATTERN, strip(line))
-        if isnothing(m)
+        parsed = tick_fields(line)
+        if isnothing(parsed)
             skipped += 1
             continue
         end
-
-        tick, walker, elapsed = ntuple(i -> tryparse(Int, m[i]), 3)
-        if isnothing(tick) || isnothing(walker) || isnothing(elapsed)
-            skipped += 1
-            continue
-        end
+        (tick, walker, elapsed), fields = parsed
         push!(ticks, tick)
         push!(best_walkers, walker)
         push!(elapsed_us, elapsed)
-        for values in hardware
-            push!(values, missing)
-        end
-        isnothing(m[4]) && continue
-        for field in split(m[4])
-            parts = split(field, '='; limit=2)
-            length(parts) == 2 || continue
-            channel = findfirst(c -> string(c) == parts[1], HARDWARE_CHANNELS)
-            isnothing(channel) && continue
-            value = numeric_reading(parts[2])
-            if ismissing(value)
-                invalid += 1
-            else
-                hardware[channel][end] = value
-            end
+        for channel in HARDWARE_CHANNELS
+            raw = get(fields, string(channel), missing)
+            value = numeric_reading(raw)
+            !ismissing(raw) && ismissing(value) && (invalid += 1)
+            push!(hardware[channel], value)
         end
     end
     invalid > 0 && @warn "Invalid hardware readings treated as missing" invalid path
