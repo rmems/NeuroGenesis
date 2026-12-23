@@ -45,4 +45,17 @@ if haskey(ENV, "SYNTHETIC_FACTORY")
         @test length(neuron.pair.before_ms) == 9
         @test length(neuron.pair.after_ms) == 4
     end
+
+    @testset "repeatable fresh corpus" begin
+        factory = ENV["SYNTHETIC_FACTORY"]
+        seed, count, round = 47, 2, 3
+        plan = trial_plan(seed; count, round)
+        corpus = generate_corpus(factory, seed; count, round)
+        @test JSON.json(corpus) == JSON.json(generate_corpus(factory, seed; count, round))
+        @test (corpus.seed, corpus.count_per_family, corpus.round) == (string(seed), count, round)
+        trials = vcat(corpus.samples, corpus.rejected)
+        @test length(trials) == length(plan)
+        @test Set((t.id, t.family, t.seed) for t in trials) ==
+              Set((t.id, t.family, string(t.seed)) for t in plan)
+    end
 end
