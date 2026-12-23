@@ -19,7 +19,9 @@ jobs:
         with:
           version: "1.12.0"
       - name: Scope the Julia depot to this job
-        run: echo "JULIA_DEPOT_PATH=$(mktemp -d "$RUNNER_TEMP/julia_depot.XXXXXX"):" >> "$GITHUB_ENV"
+        run: |
+          depot_path=$(mktemp -d "$RUNNER_TEMP/julia_depot.XXXXXX")
+          echo "JULIA_DEPOT_PATH=$depot_path:" >> "$GITHUB_ENV"
       - name: Check the host GPU
         run: nvidia-smi
       - name: Instantiate with CUDA

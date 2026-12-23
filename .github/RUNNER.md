@@ -13,10 +13,27 @@ Closes the documentation criterion of #44.
 | `test` | `cuda.yml` | Self-hosted RTX 5080, runs native CUDA tests and visual kernels |
 
 Julia CI runs on pull requests, including forks, and on pushes to main.
-To validate CUDA, use **Actions → CUDA validation → Run workflow** with a
-trusted ref and the workstation runner online. The workflow checks the host
+Once `cuda.yml` is on the default branch, use **Actions → CUDA validation →
+Run workflow** with a trusted ref and the workstation runner online. The workflow checks the host
 with `nvidia-smi` and requires CUDA.jl to initialize and load the package
 extension before executing the three visual kernels.
+
+## Validation before the first merge
+
+GitHub enables manual dispatch after the workflow file reaches the default
+branch. To validate earlier, use a disposable checkout of the trusted PR ref
+on the RTX 5080 workstation with Julia 1.12.0. Installing CUDA.jl modifies the
+checkout's `Project.toml`, so use a checkout reserved for validation.
+
+```bash
+set -e
+depot_path=$(mktemp -d)
+export JULIA_DEPOT_PATH="$depot_path:"
+nvidia-smi
+julia --project=. -e 'using Pkg; Pkg.instantiate(); Pkg.add(name="CUDA", version=v"6.1.0")'
+julia --project=. .github/scripts/validate_cuda_visuals.jl
+julia --project=. -e 'using Pkg; Pkg.test()'
+```
 
 ## Runner registration
 

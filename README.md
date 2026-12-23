@@ -16,9 +16,10 @@ against a pinned Synthetic Factory reference.
 
 When changes affect the optional CUDA backend or visual kernels, or a measured
 workload such as batched simulation warrants GPU validation, use **Actions →
-CUDA validation → Run workflow**. Select a trusted ref and dispatch only when
-the self-hosted RTX 5080 runner is available. See the [runner notes](.github/RUNNER.md)
-for native Julia validation and runner prerequisites.
+CUDA validation → Run workflow** once `cuda.yml` is on the default branch.
+Select a trusted ref while the self-hosted RTX 5080 runner is available.
+The [runner notes](.github/RUNNER.md#validation-before-the-first-merge) include
+commands for validating a trusted checkout before the first merge.
 
 ## Surrogate_Viz.jl
 
