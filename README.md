@@ -1,9 +1,25 @@
 # NeuroGenesis
 
+[![Julia CPU CI](https://github.com/rmems/NeuroGenesis/actions/workflows/julia.yml/badge.svg?branch=main)](https://github.com/rmems/NeuroGenesis/actions/workflows/julia.yml)
+
 The [numerical package](numerical/README.md) plans seeded experiments, checks
 five Synthetic Factory reference families and produces paired observations
 for offline research. It runs independently of the visualization and symbolic
 search dependencies. The reference simulators still live in Synthetic Factory.
+
+## Continuous integration
+
+NeuroGenesis uses CPU-first scientific data generation and equation discovery.
+Julia CI runs `numerical` and `test-cpu` on GitHub-hosted runners for pull
+requests and pushes to main, with no Docker requirement. The numerical suite checks generation and replay
+against a pinned Synthetic Factory reference.
+
+When changes affect the optional CUDA backend or visual kernels, or a measured
+workload such as batched simulation warrants GPU validation, use **Actions →
+CUDA validation → Run workflow** once `cuda.yml` is on the default branch.
+Select a trusted ref while the self-hosted RTX 5080 runner is available.
+The [runner notes](.github/RUNNER.md#validation-before-the-first-merge) include
+commands for validating a trusted checkout before the first merge.
 
 ## Surrogate_Viz.jl
 

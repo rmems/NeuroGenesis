@@ -1,0 +1,32 @@
+name: CUDA validation
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Native Julia CUDA tests and visual kernels
+    timeout-minutes: 60
+    runs-on: [self-hosted, Linux, X64, gpu, sm120, julia-cuda]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: julia-actions/setup-julia@4c0cb0fce8556fdb04a90347310e5db8b1f98fb9 # v2.7.0
+        with:
+          version: "1.12.0"
+      - name: Scope the Julia depot to this job
+        run: |
+          depot_path=$(mktemp -d "$RUNNER_TEMP/julia_depot.XXXXXX")
+          echo "JULIA_DEPOT_PATH=$depot_path:" >> "$GITHUB_ENV"
+      - name: Check the host GPU
+        run: nvidia-smi
+      - name: Instantiate with CUDA
+        run: julia --project=. -e 'using Pkg; Pkg.instantiate(); Pkg.add(name="CUDA", version=v"6.1.0")'
+      - name: Validate CUDA visual kernels
+        run: julia --project=. .github/scripts/validate_cuda_visuals.jl
+      - name: Run tests
+        run: julia --project=. -e 'using Pkg; Pkg.test()'

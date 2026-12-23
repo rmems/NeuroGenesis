@@ -164,3 +164,10 @@ All seven fixtures are test data, including those that simulate a measured sourc
 - Grok-ozempic bundles only read embedded `failures`/`warnings` arrays in
   `validation.report.json`. Sidecar files (`validation.failures.json`,
   `validation.warnings.json`) are not yet supported.
+
+## Sourcery finding (LIM-1441)
+
+The 2026-12-17 `Manifest.toml` secret alert is a **false positive**. Julia
+records dependency source trees with `git-tree-sha1` in the tracked
+[`dev/Manifest.toml`](../dev/Manifest.toml). The flagged hash identifies
+package contents and grants no access. No credential rotation is needed.

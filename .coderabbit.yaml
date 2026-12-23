@@ -19,10 +19,8 @@ reviews:
     instructions: Julia Project.toml. New `[deps]` entries should get a `[compat]` bound; flag widened or dropped bounds and any UUID change (UUIDs are immutable once registered).
   - path: '**/Manifest.toml'
     instructions: Resolver output committed on purpose. Do not review it line by line; only flag a changed `julia_version`, churn that is not explained by a Project.toml change, or resolved versions that violate `[compat]`.
-  - path: Dockerfile
-    instructions: Dockerfile. Keep secrets out of layers and build args, and keep toolchain versions in line with the CI pins. Base image is `nvidia/cuda:13.2.0-devel-ubuntu22.04`; keep the CUDA version in step with the GPU runners.
   - path: .github/workflows/**
-    instructions: GitHub Actions workflows. Keep `permissions:` least-privilege and job commands in sync with the local gates documented in the repo. Every `uses:` is pinned to a full commit SHA today; new or bumped actions must be too. GPU jobs run on `[self-hosted, Linux, X64, gpu, sm120, julia-cuda, docker]` and are gated by `if:`; keep them unreachable from fork PRs.
+    instructions: GitHub Actions workflows. Keep `permissions:` least-privilege and job commands in sync with the local gates documented in the repo. Every `uses:` is pinned to a full commit SHA today; new or bumped actions must be too. GPU jobs run on `[self-hosted, Linux, X64, gpu, sm120, julia-cuda]` and are triggered only by manual dispatch.
   tools:
     shellcheck:
       enabled: true

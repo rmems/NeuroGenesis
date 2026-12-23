@@ -1,32 +1,46 @@
 # Self-hosted GPU runner — configuration and threat model
 
-This repository dispatches three CI jobs to a self-hosted runner with an NVIDIA
-RTX 5080 (sm_120). This document records how that runner is configured, what the
-fork-protection controls actually do, and — importantly — what they do **not**
-cover.
+This document records the RTX 5080 runner configuration and its trust boundary.
 
 Closes the documentation criterion of #44.
 
 ## What runs where
 
-| Job | Workflow | Runner | Needs a GPU? |
-|---|---|---|---|
-| `test-cpu` | `julia.yml` | `ubuntu-latest` | no |
-| `test` | `julia.yml` | self-hosted | yes — adds CUDA, runs the CUDA testset |
-| `gpu-preflight` | `julia.yml` | self-hosted | yes — host + container `nvidia-smi` |
-| `cuda-visuals` | `julia.yml` | self-hosted | yes — runs CUDA visual kernels |
+| Job | Workflow | Runner |
+|---|---|---|
+| `numerical` | `julia.yml` | `ubuntu-latest` |
+| `test-cpu` | `julia.yml` | `ubuntu-latest` |
+| `test` | `cuda.yml` | Self-hosted RTX 5080, runs native CUDA tests and visual kernels |
 
-Only jobs that genuinely need the GPU run on the self-hosted host.
+Julia CI runs on pull requests, including forks, and on pushes to main.
+Once `cuda.yml` is on the default branch, use **Actions → CUDA validation →
+Run workflow** with a trusted ref and the workstation runner online. The workflow checks the host
+with `nvidia-smi` and requires CUDA.jl to initialize and load the package
+extension before executing the three visual kernels.
 
-`test-cpu` is the only job that runs for **fork** pull requests, and it is the
-only job whose result can be trusted as a gate on external contributions.
+## Validation before the first merge
+
+GitHub enables manual dispatch after the workflow file reaches the default
+branch. To validate earlier, use a disposable checkout of the trusted PR ref
+on the RTX 5080 workstation with Julia 1.12.0. Installing CUDA.jl modifies the
+checkout's `Project.toml`, so use a checkout reserved for validation.
+
+```bash
+set -e
+depot_path=$(mktemp -d)
+export JULIA_DEPOT_PATH="$depot_path:"
+nvidia-smi
+julia --project=. -e 'using Pkg; Pkg.instantiate(); Pkg.add(name="CUDA", version=v"6.1.0")'
+julia --project=. .github/scripts/validate_cuda_visuals.jl
+julia --project=. -e 'using Pkg; Pkg.test()'
+```
 
 ## Runner registration
 
 | | |
 |---|---|
 | Name | `Surrogate-Viz-sm120` |
-| Labels | `self-hosted, Linux, X64, GPU, docker, julia-cuda, sm120` |
+| Labels | `self-hosted, Linux, X64, GPU, julia-cuda, sm120` |
 | Mode | persistent — ephemeral is **off**, and should stay off unless a supervisor is running (see below) |
 | Supervision | systemd **user** service, `github-runner-surrogate-viz` |
 | Working dir | `~/actions-runner/Surrogate_Viz.jl-runner` |
@@ -104,7 +118,7 @@ cd ~/actions-runner/Surrogate_Viz.jl-runner
 ./config.sh remove --local          # clears LOCAL config without contacting GitHub
 TOKEN=$(gh api -X POST repos/rmems/Surrogate_Viz.jl/actions/runners/registration-token --jq .token)
 ./config.sh --url https://github.com/rmems/Surrogate_Viz.jl --token "$TOKEN" \
-  --name Surrogate-Viz-sm120 --labels gpu,sm120,julia-cuda,docker --unattended --replace
+  --name Surrogate-Viz-sm120 --labels gpu,sm120,julia-cuda --unattended --replace
 systemctl --user restart github-runner-surrogate-viz
 ```
 
@@ -133,30 +147,19 @@ runner and will hang rather than fail.
 
 ## Controls that are in place
 
-- **Fork PRs cannot reach the GPU runner.** Every self-hosted job carries:
-
-  ```yaml
-  if: >-
-    github.event_name == 'push' ||
-    github.event.pull_request.head.repo.full_name == github.repository
-  ```
-
-  A pull request from a fork has a different `head.repo.full_name`, so the job
-  is skipped.
-
-- **No `pull_request_target`.** That trigger runs with the base repository's
-  secrets against the *fork's* code. It is not used anywhere in this repo.
-
-- **No outsider-triggerable dispatch.** No `workflow_dispatch` or
-  `issue_comment` trigger exists, so there is no comment-driven path to the
-  runner.
+- **Manual dispatch only.** `cuda.yml` uses `workflow_dispatch`. GitHub
+  requires repository write access to dispatch it. Pull requests, pushes, and
+  comments do not trigger the GPU jobs. Only select a ref whose code you trust
+  to execute on the workstation.
 
 - **Dedicated labels.** GPU jobs select `gpu, sm120, julia-cuda`, which no
   hosted runner carries, so a job cannot land there by accident.
 
-- **Least-privilege token.** `julia.yml` sets `permissions: contents: read` at
-  workflow level, re-declared per job on `gpu-preflight` and `cuda-visuals`. No
-  workflow holds `packages: write`: the Docker publish workflow was removed.
+- **Least-privilege token.** `cuda.yml` grants only `contents: read` and
+  disables credential persistence in the checkout.
+- **Isolated Julia depot.** Each validation job creates its own depot under
+  `RUNNER_TEMP` and excludes the runner account's default user depot. Native
+  validation uses Julia 1.12.0 and CUDA.jl 6.1.0.
 
 ## What is NOT mitigated
 
@@ -177,8 +180,7 @@ not write: a compromised or typosquatted Julia package resolved during
 `Pkg.instantiate()`, or a third-party action pinned to a tag its maintainer can
 move.
 
-The fork guard scopes *who can trigger* a GPU job. It does nothing about what
-that job can reach once running.
+A manually dispatched GPU job runs the selected ref on that shared host.
 
 Related: `corinth-canal-runner/.secrets` is a symlink to the account's real
 secrets file, and stale `.credentials.bak.corinth` / `.runner.bak.corinth`
@@ -190,38 +192,6 @@ than a leaked identity, but they should be deleted.
 Reducing this properly means one unprivileged OS user per runner, or
 container-per-job execution. Both are host-level changes outside this
 repository.
-
-### The Julia depot is shared
-
-Only the `test` job runs bare Julia directly on the host — it calls
-`Pkg.instantiate()` / `Pkg.add("CUDA")` against the account's single
-`~/.julia` with no per-repo `JULIA_DEPOT_PATH`. `gpu-preflight` runs no Julia
-at all, and `cuda-visuals` runs its Julia entirely inside a `docker run --rm`
-container (`run_cuda_visuals.sh`), never touching the host's `~/.julia`. So
-the shared-depot risk is scoped to `test`, but that is still enough: a
-tampered package resolved there persists in `~/.julia` for the next `test`
-run of any other repository on this host.
-
-### `gpu-preflight` is green whenever Docker works, regardless of the GPU
-
-The job runs under `set -eux`, and three commands are deliberately unguarded
-(`julia.yml:69-71`):
-
-```bash
-[ -n "$DOCKER_BIN" ]
-"$DOCKER_BIN" version
-"$DOCKER_BIN" info | sed -n '1,80p'
-```
-
-So it *does* fail — but only when Docker itself is missing or its daemon is
-unreachable. Every GPU check after that point ends in `|| true` or an `echo`
-fallback, including the `--gpus all` passthrough tests and the explicit "GPU
-passthrough check FAILED" branch, which prints diagnostics and then exits 0.
-
-The practical consequence: a green `gpu-preflight` means *Docker is alive on
-the host*. It is not evidence the GPU is usable. Read the log — or rely on
-`cuda-visuals`, which does hard-assert via `CUDA.functional()` in
-`run_cuda_visuals.sh:53`.
 
 ### There is no branch protection
 
@@ -241,8 +211,6 @@ reason.
 
 ## If you are reviewing a PR that touches `.github/workflows/`
 
-A workflow change is the one edit that can rewrite these controls, and it takes
-effect on the PR branch itself. Check specifically that a PR does not: add
-`pull_request_target`; remove or weaken a fork guard; broaden `permissions:`;
-add a `workflow_dispatch`/`issue_comment` trigger; or move a job onto the
-self-hosted labels that does not need a GPU.
+Verify that `julia.yml` keeps both CPU jobs on GitHub-hosted runners and that
+`cuda.yml` keeps manual dispatch as its sole trigger. Review changes to
+runner labels and token permissions against the controls above.

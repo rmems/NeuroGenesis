@@ -825,10 +825,7 @@ end
 end
 
 @testset "walker density histogram — CPU kernel correctness" begin
-    # This feature shipped with no Test.jl assertions at all: its only exercise
-    # anywhere was `@assert length(counts) == 32` inside
-    # .github/scripts/run_cuda_visuals.sh, a shell script that runs solely on
-    # the self-hosted runner and is skipped for fork PRs.
+    # Native GPU coverage lives in .github/scripts/validate_cuda_visuals.jl.
     plain = Surrogate_Viz._plain_walker_histogram
 
     # bin_size = (max_walker + 1) / n_bins = 8/4 = 2, so bins cover
