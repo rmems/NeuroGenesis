@@ -2,9 +2,9 @@ module CUDABackendExt
 
 using Statistics
 using CUDA
-import Surrogate_Viz: CPUBackend, CUDABackend, _plain_walker_histogram, _plain_path_raster,
-    _plain_spike_overlay, _visual_floats, _raster_geometry, compute_delta_per_tick,
-    compute_pairwise_deltas, compute_run_stats, has_cuda
+import Surrogate_Viz: CPUBackend, CUDABackend, _walker_bin, _plain_walker_histogram,
+    _plain_path_raster, _plain_spike_overlay, _visual_floats, _raster_geometry,
+    compute_delta_per_tick, compute_pairwise_deltas, compute_run_stats, has_cuda
 
 function _compute_pairwise_deltas_cuda(off_col::AbstractVector, on_col::AbstractVector)
     off_host = Float32.(collect(off_col))
@@ -59,39 +59,32 @@ function _compute_delta_per_tick_cuda(timestamps::AbstractVector, features::Abst
 end
 
 # Grok Build 0.1 model: top-level kernel to avoid closure/Box issues on GPU.
-function hist_kernel!(walkers, hist, bin_size_f, n_items, n_bins)
+function hist_kernel!(walkers, hist, bins, n_items)
     i = (blockIdx().x - 1) * blockDim().x + threadIdx().x
     stride = blockDim().x * gridDim().x
     while i <= n_items
-        w = walkers[i]
-        b = clamp(floor(Int, w / bin_size_f), 0, n_bins - 1) + 1
+        b = _walker_bin(walkers[i], bins)
         CUDA.@atomic hist[b] += Int32(1)
         i += stride
     end
     return
 end
 
-function _cuda_best_walker_density_histogram(
-    best_walkers::AbstractVector{Int};
-    n_bins::Int=32,
-    max_walker::Int=2047,
-)
+function _cuda_best_walker_density_histogram(best_walkers::AbstractVector{Int}, bins)
     n = length(best_walkers)
-    n == 0 && return zeros(Int, n_bins)
+    n == 0 && return zeros(Int, bins.n_bins)
 
-    if n > typemax(Int32) || any(w -> w < typemin(Int32) || w > typemax(Int32), best_walkers)
+    if n > typemax(Int32) || bins.n_bins > typemax(Int32) || any(>(typemax(Int32)), best_walkers)
         @warn "CUDA unavailable for walker density histogram inputs outside Int32 range; using CPU fallback"
-        return _plain_walker_histogram(best_walkers, n_bins, max_walker)
+        return _plain_walker_histogram(best_walkers, bins)
     end
 
     d_walkers = CUDA.cu(Int32.(collect(best_walkers)))
-    d_hist = CUDA.zeros(Int32, n_bins)
-
-    bin_size = (max_walker + 1) / n_bins
+    d_hist = CUDA.zeros(Int32, bins.n_bins)
 
     threads = 256
     blocks = min(1024, cld(n, threads))
-    CUDA.@cuda threads=threads blocks=blocks hist_kernel!(d_walkers, d_hist, Float32(bin_size), n, n_bins)
+    CUDA.@cuda threads=threads blocks=blocks hist_kernel!(d_walkers, d_hist, bins, n)
 
     return Int.(Array(d_hist))
 end

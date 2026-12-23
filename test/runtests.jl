@@ -686,34 +686,52 @@ end
     # Boundary: max_walker itself must land in the last bin, not past it.
     @test plain([7], 4, 7) == [0, 0, 0, 1]
 
-    # Out-of-range values are clamped into the edge bins rather than throwing
-    # or corrupting memory. Worth pinning: it means bad data is absorbed
-    # silently, which is a known limitation, not an accident.
-    @test plain([-5], 4, 7) == [1, 0, 0, 0]
-    @test plain([9999], 4, 7) == [0, 0, 0, 1]
+    @test_throws ArgumentError plain([-1], 4, 7)
+    @test_throws ArgumentError plain([8], 4, 7)
 
-    # Counts must always account for every input.
-    for input in ([0, 3, 7], [1, 1, 1, 1], Int[], [-2, 99])
+    # Counts must always account for every valid input.
+    for input in ([0, 3, 7], [1, 1, 1, 1], Int[])
         @test sum(plain(input, 4, 7)) == length(input)
     end
 end
 
 @testset "walker_density_bins_and_counts — edges and dispatch" begin
-    edges, counts = walker_density_bins_and_counts([0, 1, 2, 3]; n_bins = 4, max_walker = 7)
+    walkers = [0, 63, 64, 1983, 1984, 2047]
+    edges, counts = walker_density_bins_and_counts(walkers)
+    @test edges == 0:64:2048
+    @test counts == [2; 1; zeros(Int, 28); 1; 2]
 
-    @test length(edges) == 5          # n_bins + 1
-    @test length(counts) == 4
-    @test first(edges) == 0
-    @test last(edges) == 7
-    @test counts == [2, 2, 0, 0]
-    @test sum(counts) == 4
+    # The middle edge is exactly 8 or 50 in the fractional-width cases.
+    # Dividing by a rounded Float32 or Float64 width can put it one bin early.
+    cuda_ready = has_cuda() && Base.get_extension(Surrogate_Viz, :CUDABackendExt) !== nothing
+    for (input, n_bins, max_walker) in (
+        (walkers, 32, 2047), (Int[], 4, 7), ([0], 1, 0),
+        ([7, 8, 9], 14, 15), ([49, 50, 51], 22, 99),
+    )
+        expected_edges = (0:n_bins) .* ((max_walker + 1) / n_bins)
+        expected_counts = [
+            count(w -> expected_edges[i] <= w < expected_edges[i + 1], input)
+            for i in 1:n_bins
+        ]
+        cpu_edges, cpu_counts = @test_logs walker_density_bins_and_counts(
+            input, CPUBackend(); n_bins, max_walker)
+        @test cpu_edges == expected_edges
+        @test cpu_counts == expected_counts
+        if cuda_ready
+            gpu_edges, gpu_counts = @test_logs walker_density_bins_and_counts(
+                input, CUDABackend(); n_bins, max_walker)
+            @test gpu_edges == cpu_edges
+            @test gpu_counts == cpu_counts
+        end
+    end
 
-    # Shipped defaults, which the CI shell script asserts the length of.
-    edges32, counts32 = walker_density_bins_and_counts([0, 2047])
-    @test length(counts32) == 32
-    @test length(edges32) == 33
-    @test counts32[1] == 1            # walker 0 -> first bin
-    @test counts32[end] == 1          # walker 2047 -> last bin
+    for histogram in (walker_density_bins_and_counts, Surrogate_Viz.cuda_best_walker_density_histogram)
+        @test_throws ArgumentError histogram([0, -1])
+        @test_throws ArgumentError histogram([2047, 2048])
+        @test_throws ArgumentError histogram(Int[]; n_bins=0)
+        @test_throws ArgumentError histogram(Int[]; n_bins=-1)
+        @test_throws ArgumentError histogram(Int[]; max_walker=-1)
+    end
 
     # Both public entry points must route through the same dispatch and agree.
     _, via_public = walker_density_bins_and_counts([0, 3, 7]; n_bins = 4, max_walker = 7)
