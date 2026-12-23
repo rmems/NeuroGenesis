@@ -1,55 +1,32 @@
 using Pkg
-Pkg.activate(@__DIR__)
 
-using CSV
+if abspath(PROGRAM_FILE) == @__FILE__
+    Pkg.activate(@__DIR__)
+    ENV["GKSwstype"] = get(ENV, "GKSwstype", "100")
+    ENV["QT_QPA_PLATFORM"] = get(ENV, "QT_QPA_PLATFORM", "offscreen")
+end
+
+import Surrogate_Viz as SV
 using DataFrames
-using Dates
-using TOML
-include(joinpath(@__DIR__, "src", "Surrogate_Viz.jl"))
-const SV = getfield(Main, :Surrogate_Viz)
-
-# NOTE (Grok Build): This script was originally for historical "full_lineup" heartbeat on/off
-# paired runs (control-off / control-on). Current sviz_* experiments use prompt conditions
-# instead. If no matching runs are found it will error early to avoid producing empty PNGs.
-
-ENV["GKSwstype"] = get(ENV, "GKSwstype", "100")
-ENV["QT_QPA_PLATFORM"] = get(ENV, "QT_QPA_PLATFORM", "offscreen")
 using Plots
+using Dates
 
 const REPO_ROOT = @__DIR__
-const SELECTED_RUNS_PATH = joinpath(REPO_ROOT, "data", "selected_runs.toml")
+const SCRIPT_NAME = basename(@__FILE__)
 const OUTPUT_DIR = joinpath(REPO_ROOT, "outputs", "full_lineup")
 const REPORT_PATH = joinpath(OUTPUT_DIR, "full_lineup_saaq1_5_comparison.md")
 
 const CAMPAIGN = "full_lineup"
-const TELEMETRY_SOURCE = "csv_re4_path_tracing_telemetry"
-const RULE = "SaaqV1_5SqrtRate"
 const EQUATION_SOURCE = "outputs/20260414_194227_v2pNMk/pareto_front.csv"
 const REPEAT_IDX = 0
 
-# Sourced from the label registry rather than retyped. The roster was renamed
-# once already (GH#40/MET-115, dropping placeholder GGUF slugs such as
-# "olmoe_baseline" and "qwen3_moe_i1_iq3_m"); keeping one declaration means the
-# next rename is a single edit. This script remains legacy/historical for old
-# full_lineup data only (see #38); it will error on current sviz_* runs.
 const MODEL_ORDER = SV.KNOWN_MODEL_SLUGS
+const MODEL_CHECKS = (
+    ("model", "KNOWN_MODEL_SLUGS", r -> get(r, "model", nothing) in MODEL_ORDER),
+)
+include(joinpath(@__DIR__, "scripts", "compare_saaq_common.jl"))
 
-function load_selected_runs(path::AbstractString)
-    manifest = TOML.parsefile(path)
-    runs = get(manifest, "runs", nothing)
-    runs isa Vector || error("Expected [[runs]] entries in $(path)")
-    return runs
-end
-
-function full_lineup_runs(all_runs::AbstractVector)
-    return filter(all_runs) do run
-        get(run, "campaign", nothing) == CAMPAIGN &&
-        run["telemetry_source"] == TELEMETRY_SOURCE &&
-        run["rule"] == RULE &&
-        Int(run["repeat_idx"]) == REPEAT_IDX &&
-        get(run, "blessed", false) == true
-    end
-end
+full_lineup_runs(runs::AbstractVector) = matching_runs(runs, REPEAT_IDX)
 
 function model_pair(runs::AbstractVector, model_slug::AbstractString)
     model_runs = filter(run -> run["model"] == model_slug, runs)
@@ -270,10 +247,10 @@ function write_report(results::Vector{ModelResult})
     end
 end
 
-function main()
-    runs = load_selected_runs(SELECTED_RUNS_PATH)
+function main(; manifest_path=comparison_manifest())
+    runs = load_selected_runs(manifest_path)
     campaign_runs = full_lineup_runs(runs)
-    isempty(campaign_runs) && error("No runs found for campaign=$(CAMPAIGN), repeat_idx=$(REPEAT_IDX) in $(SELECTED_RUNS_PATH)")
+    isempty(campaign_runs) && error(no_match_report(runs, REPEAT_IDX; manifest_path))
     available = validate_pairs(campaign_runs, MODEL_ORDER)
 
     mkpath(OUTPUT_DIR)
@@ -291,4 +268,6 @@ function main()
     println("Saved markdown report to $(REPORT_PATH)")
 end
 
-main()
+if abspath(PROGRAM_FILE) == @__FILE__
+    main()
+end

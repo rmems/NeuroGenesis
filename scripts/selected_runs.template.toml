@@ -1,0 +1,33 @@
+# Example of a current prompt-profile selection. These illustrative runs have
+# no imported files or historical control pairs. The comparison scripts use
+# this template only to explain a mismatch when data/selected_runs.toml is absent.
+
+[[runs]]
+id = "example_math_logic"
+model = "olmoe_1b_7b_f16"
+family = "olmoe"
+telemetry_source = "csv_re4_path_tracing_telemetry"
+condition = "sviz_math_logic"
+repeat_idx = 0
+rule = "SaaqV1_5SqrtRate"
+blessed = false
+
+[[runs]]
+id = "example_rust_syntax"
+model = "olmoe_1b_7b_f16"
+family = "olmoe"
+telemetry_source = "csv_re4_path_tracing_telemetry"
+condition = "sviz_rust_syntax"
+repeat_idx = 0
+rule = "SaaqV1_5SqrtRate"
+blessed = false
+
+[[runs]]
+id = "example_english_snn"
+model = "olmoe_1b_7b_f16"
+family = "olmoe"
+telemetry_source = "csv_re4_path_tracing_telemetry"
+condition = "sviz_english_snn"
+repeat_idx = 0
+rule = "SaaqV1_5SqrtRate"
+blessed = false

@@ -4,59 +4,71 @@
 # HTML dashboard + summary.md under <report_dir>/.
 
 using Pkg
-Pkg.activate(joinpath(@__DIR__, ".."))
+if abspath(PROGRAM_FILE) == @__FILE__
+    Pkg.activate(joinpath(@__DIR__, ".."))
+end
 
-include(joinpath(@__DIR__, "..", "src", "Surrogate_Viz.jl"))
-const SV = getfield(Main, :Surrogate_Viz)
+import Surrogate_Viz as SV
 using CSV
 using DataFrames
 import Dates
 
-function delta_color(v, vmax)
-    isnan(v) && return "#ffffff"
-    v == 0 && return "#e0e0e0"
-    t = clamp(abs(v) / vmax, 0.0, 1.0)
-    l = round(Int, 65 - t * 35)
-    v > 0 ? "hsl(0,70%,$(l)%)" : "hsl(220,70%,$(l)%)"
+const SVIZ_CONDITIONS = sort([c for c in keys(SV.CONDITION_LABELS) if startswith(c, "sviz_")])
+
+function first_label(row, columns; default="")
+    for column in columns
+        value = get(row, column, missing)
+        if value isa AbstractString && !isempty(value)
+            return String(value)
+        end
+    end
+    return default
 end
 
-function compute_heatmap_data(
-    runs_df;
-    import_root::AbstractString = SV.IMPORT_ROOT,
-    bucket_count::Int = 20,
-)
-    # Completely removed all heartbeat support per user request ("we removing everything over heartbeat").
-    # The previous paired "heartbeat_on / heartbeat_off" delta heatmap logic has been excised.
-    # This function now returns empty. The paired treatment/baseline heatmap was specific
-    # to the old heartbeat control signal experiments.
-    #
-    # For current sviz_* prompt profile experiments, any per-condition analysis would need
-    # a different implementation (grouping by the "condition" column instead of heartbeat_enabled).
-    # Heatmap generation is skipped entirely to avoid enabling or referencing heartbeat.
-    return Dict{String,Vector{Float64}}()
+# Prompt profiles have no intrinsic baseline. Count runs per profile, keeping
+# measured and fabricated telemetry separate even for the same model.
+function compute_heatmap_data(runs_df)
+    counts = Dict{Tuple{String,String},Dict{String,Int}}()
+    for row in eachrow(runs_df)
+        # The bundle normalizer preserves a manifest's condition as extra_condition.
+        profile = first_label(row, (:condition, :extra_condition, :prompt_profile))
+        condition = startswith(profile, "sviz_") ? profile : "sviz_$(profile)"
+        condition in SVIZ_CONDITIONS || continue
+
+        model = first_label(row, (:model_slug, :model_family); default="Unknown")
+        provenance = SV.telemetry_provenance(get(row, :telemetry_source, missing))
+        cells = get!(counts, (model, provenance), Dict{String,Int}())
+        cells[condition] = get(cells, condition, 0) + 1
+    end
+    return counts
 end
 
-function build_heatmap_panel(heatmap_data; n_buckets=20)
-    isempty(heatmap_data) && return ""
-    non_nan = filter(!isnan, vcat([collect(v) for v in values(heatmap_data)]...))
-    isempty(non_nan) && return ""
-    vmax = maximum(abs, non_nan)
-    vmax = max(vmax, 1e-9)
+function build_heatmap_panel(counts)
+    isempty(counts) && return ""
+    peak = maximum(maximum(values(cells)) for cells in values(counts))
     buf = IOBuffer()
-    write(buf, """<div class="panel"><div class="panel-header">Delta Heatmap — treatment − baseline</div><div class="panel-body"><table class="heatmap-table"><thead><tr><th>Model</th>""")
-    for i in 1:n_buckets; write(buf, "<th>$i</th>"); end
+    write(buf, """
+    <div class="panel">
+    <div class="panel-header">Run counts by prompt profile (all statuses)</div>
+    <div class="panel-body">
+    <table class="heatmap-table"><thead><tr><th>Model</th><th>Telemetry provenance</th>
+    """)
+    for condition in SVIZ_CONDITIONS
+        write(buf, "<th title='$(html_escape(condition))'>$(html_escape(SV.pretty_condition(condition)))</th>")
+    end
     write(buf, "</tr></thead><tbody>")
-    for (model, buckets) in heatmap_data
-        write(buf, "<tr><td class='hm-model'>$(html_escape(model))</td>")
-        for i in 1:n_buckets
-            val = (i <= length(buckets)) ? buckets[i] : 0.0
-            color = delta_color(val, vmax)
-            write(buf, """<td class='hm-cell' style='background:$(color)' title='$(round(val,digits=3))'></td>""")
+    for key in sort(collect(keys(counts)))
+        model, provenance = key
+        write(buf, "<tr><td>$(html_escape(SV.pretty_model(model)))</td><td>$(html_escape(provenance))</td>")
+        for condition in SVIZ_CONDITIONS
+            n = get(counts[key], condition, 0)
+            opacity = round(0.45 * n / peak; digits=3)
+            write(buf, "<td class='hm-cell' style='background:rgba(37,99,235,$(opacity))'>$(n)</td>")
         end
         write(buf, "</tr>")
     end
     write(buf, "</tbody></table></div></div>")
-    String(take!(buf))
+    return String(take!(buf))
 end
 
 function html_escape(s)
@@ -68,18 +80,15 @@ function html_escape(s)
     return s
 end
 
-# Neutralizes the three characters that break a single-line GFM table cell
-# wrapped in a code span: a bare `|` splits the row into extra columns, a
-# newline starts a new row, and a backtick terminates the code span early.
-# Untrusted upstream manifest values (e.g. telemetry_source) can contain any
-# of these and are rendered inside `...` cells in build_summary_md.
-function md_cell_escape(s)
-    s = replace(string(s), "|" => "\\|")
-    s = replace(s, "`" => "'")
-    s = replace(s, "\r\n" => " ")
-    s = replace(s, "\n" => " ")
-    s = replace(s, "\r" => " ")
-    return s
+# A GFM table still needs escaped pipes inside a code span. Use a delimiter
+# longer than any run of backticks and separate it from literal edge ticks.
+function md_code_cell(value)
+    text = replace(string(value), "|" => "\\|", r"\r\n?|\n" => " ")
+    isempty(text) && return "`—`"
+    longest = maximum((length(m.match) for m in eachmatch(r"`+", text)); init=0)
+    fence = repeat("`", longest + 1)
+    pad = startswith(text, '`') || endswith(text, '`') ? " " : ""
+    return string(fence, pad, text, pad, fence)
 end
 
 function fmt_val(v)
@@ -94,7 +103,7 @@ function fmt_val(v)
     end
 end
 
-function build_dashboard_html(runs_df, metrics_df, warnings_df; date_label, heatmap_data=Dict())
+function build_dashboard_html(runs_df, metrics_df, warnings_df; date_label, heatmap_data=compute_heatmap_data(runs_df))
     buf = IOBuffer()
     write(buf, """
     <!DOCTYPE html>
@@ -111,7 +120,7 @@ function build_dashboard_html(runs_df, metrics_df, warnings_df; date_label, heat
     .subtitle { color: #666; font-size: 12px; margin-bottom: 24px; }
     .panel { background: #fff; border: 1px solid #e0e0e0; border-radius: 6px; margin-bottom: 20px; }
     .panel-header { padding: 12px 16px; border-bottom: 1px solid #e0e0e0; font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; color: #555; background: #fafafa; border-radius: 6px 6px 0 0; }
-    .panel-body { padding: 16px; }
+    .panel-body { padding: 16px; overflow-x: auto; }
     table { width: 100%; border-collapse: collapse; font-size: 12px; }
     th { text-align: left; padding: 6px 10px; background: #f0f0f0; border-bottom: 2px solid #ddd; font-weight: 600; color: #333; white-space: nowrap; }
     td { padding: 6px 10px; border-bottom: 1px solid #eee; vertical-align: top; }
@@ -146,10 +155,9 @@ function build_dashboard_html(runs_df, metrics_df, warnings_df; date_label, heat
     .col-ticks   { min-width: 70px; text-align: right; }
     .col-metrics { min-width: 80px; text-align: center; }
     .col-warn    { min-width: 60px; text-align: center; }
-.heatmap-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
-    .heatmap-table th { font-size: 10px; padding: 3px 4px; text-align: center; }
-    .heatmap-table td.hm-cell { width: 3%; min-width: 18px; height: 28px; border: 1px solid #fff; }
-    td.hm-model { text-align: left; padding: 4px 8px; font-size: 11px; white-space: nowrap; width: 160px; }
+    .heatmap-table th { white-space: normal; }
+    .heatmap-table th[title], .hm-cell { text-align: center; }
+    .hm-cell { border: 1px solid #fff; font-variant-numeric: tabular-nums; }
     </style>
     </head>
     <body>
@@ -267,7 +275,6 @@ function build_dashboard_html(runs_df, metrics_df, warnings_df; date_label, heat
         run_id = string(row.run_id)
         status = string(row.run_status)
         status_class = "badge-$(status)"
-        # Heartbeat support fully removed. No hb_label.
 
         run_metrics = filter(:run_id => ==(run_id), metrics_df)
         n_run_metrics = nrow(run_metrics)
@@ -339,6 +346,7 @@ function build_dashboard_html(runs_df, metrics_df, warnings_df; date_label, heat
           <th>Category</th>
           <th>Message</th>
           <th>Severity</th>
+          <th>Tensor</th>
         </tr>
         </thead>
         <tbody>
@@ -346,9 +354,10 @@ function build_dashboard_html(runs_df, metrics_df, warnings_df; date_label, heat
         for row in eachrow(warnings_df)
             write(buf, "<tr>")
             write(buf, "<td><code>$(html_escape(row.run_id))</code></td>")
-            write(buf, "<td>$(html_escape(fmt_val(row.warning_category)))</td>")
-            write(buf, "<td>$(html_escape(fmt_val(row.warning_message)))</td>")
-            write(buf, "<td>$(html_escape(fmt_val(row.severity)))</td>")
+            for value in (row.warning_category, row.warning_message, row.severity, get(row, :tensor_name, missing))
+                text = coalesce(value, "")
+                write(buf, "<td>$(html_escape(isempty(text) ? "—" : text))</td>")
+            end
             write(buf, "</tr>\n")
         end
         write(buf, "</tbody></table></div></div>\n")
@@ -380,24 +389,20 @@ function build_summary_md(runs_df, metrics_df, warnings_df; date_label)
         # runs_table.csv with no telemetry_source column would otherwise crash
         # markdown generation too.
         telemetry_source = hasproperty(row, :telemetry_source) ? row.telemetry_source : missing
-        # An absent value must read as "no source recorded" rather than the
-        # literal word "missing" — matching how the HTML table shows an em
-        # dash for the same case. A present value comes from an upstream
-        # manifest, so it is untrusted and must be neutralized against
-        # breaking the table cell it is interpolated into below (see
-        # md_cell_escape).
         telemetry_display = (telemetry_source === missing || telemetry_source === nothing) ?
-            "—" : md_cell_escape(telemetry_source)
-        write(buf, "| `$(row.run_id)` | $(row.run_status) | $(row.model_family) | `$(row.saaq_formula_version)` | `$(telemetry_display)` | $(row.repeat_idx)/$(row.repeat_count) | $(row.ticks_effective) | $(n_run_metrics) | $(n_warns) |\n")
+            "—" : telemetry_source
+        write(buf, "| $(md_code_cell(row.run_id)) | $(row.run_status) | $(row.model_family) | $(md_code_cell(row.saaq_formula_version)) | $(md_code_cell(telemetry_display)) | $(row.repeat_idx)/$(row.repeat_count) | $(row.ticks_effective) | $(n_run_metrics) | $(n_warns) |\n")
     end
     write(buf, "\n")
 
     if nrow(warnings_df) > 0
         write(buf, "## Warnings\n\n")
-        write(buf, "| Run ID | Category | Message | Severity |\n")
-        write(buf, "|---|---|---|---|\n")
+        write(buf, "| Run ID | Category | Message | Severity | Tensor |\n")
+        write(buf, "|---|---|---|---|---|\n")
         for row in eachrow(warnings_df)
-            write(buf, "| `$(row.run_id)` | $(row.warning_category) | $(row.warning_message) | $(row.severity) |\n")
+            fields = (row.run_id, row.warning_category, row.warning_message, row.severity, get(row, :tensor_name, missing))
+            cells = [md_code_cell(coalesce(value, "—")) for value in fields]
+            write(buf, "| ", join(cells, " | "), " |\n")
         end
         write(buf, "\n")
     end
@@ -405,8 +410,8 @@ function build_summary_md(runs_df, metrics_df, warnings_df; date_label)
     return String(take!(buf))
 end
 
-function main()
-    if length(ARGS) < 2
+function main(args=ARGS)
+    if length(args) < 2
         println(stderr, "Usage: julia --project=. scripts/build_saaq_dashboard.jl <normalized_dir> <report_dir>")
         println(stderr, "")
         println(stderr, "  Reads runs_table.csv, metrics_table.csv, warnings_table.csv from <normalized_dir>,")
@@ -414,8 +419,8 @@ function main()
         exit(1)
     end
 
-    normalized_dir = ARGS[1]
-    report_dir = ARGS[2]
+    normalized_dir = args[1]
+    report_dir = args[2]
 
     if !isdir(normalized_dir)
         println(stderr, "Error: normalized directory not found: $(normalized_dir)")
@@ -431,16 +436,19 @@ function main()
         exit(1)
     end
 
-    runs_df = CSV.read(runs_path, DataFrame)
-    metrics_df = isfile(metrics_path) ? CSV.read(metrics_path, DataFrame) : DataFrame(run_id=String[], metric_name=String[], metric_value=Any[], metric_category=String[])
-    warnings_df = isfile(warnings_path) ? CSV.read(warnings_path, DataFrame) : DataFrame(run_id=String[], warning_category=String[], warning_message=String[], tensor_name=Union{String,Missing}[], severity=String[])
+    # Read display values verbatim. Independent inference can turn an ID such
+    # as "001" into 1 in one table and leave it as text in the others.
+    runs_df = CSV.read(runs_path, DataFrame; types=String)
+    metrics_df = isfile(metrics_path) ? CSV.read(metrics_path, DataFrame; types=String) :
+        DataFrame(run_id=String[], metric_name=String[], metric_value=Any[], metric_category=String[])
+    warnings_df = isfile(warnings_path) ? CSV.read(warnings_path, DataFrame; types=String) :
+        DataFrame(run_id=String[], warning_category=String[], warning_message=String[], tensor_name=Union{String,Missing}[], severity=String[])
 
     date_label = Dates.format(Dates.today(), "yyyy-mm-dd")
     out_dir = joinpath(report_dir, date_label)
     mkpath(out_dir)
 
-    heatmap_data = compute_heatmap_data(runs_df)
-    dashboard_html = build_dashboard_html(runs_df, metrics_df, warnings_df; date_label, heatmap_data)
+    dashboard_html = build_dashboard_html(runs_df, metrics_df, warnings_df; date_label)
     summary_md = build_summary_md(runs_df, metrics_df, warnings_df; date_label)
 
     dashboard_path = joinpath(out_dir, "dashboard.html")
@@ -469,4 +477,6 @@ function main()
     println("  warnings_table.csv (copied)")
 end
 
-main()
+if abspath(PROGRAM_FILE) == @__FILE__
+    main()
+end

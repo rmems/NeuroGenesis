@@ -68,12 +68,6 @@ Select the active model at runtime with the `MODEL` env var, e.g.
 > code has been updated accordingly (Grok Build cleanup). Old full_lineup scripts
 > remain for historical paired-run analysis only. GGUF placeholders were cleaned in GH#40.
 
-> **Note on terminology (historical):** Older experiments used a `condition_signal`
-> (aka heartbeat control) with `baseline` / `treatment` labels. The current sviz
-> prompt-profile runs and telemetry do not emit `condition_signal`. Plot/report
-> code has been updated accordingly (Grok Build cleanup). Old full_lineup scripts
-> remain for historical paired-run analysis only.
-
 ## Project Structure
 
 ```

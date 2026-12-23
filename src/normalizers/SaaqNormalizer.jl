@@ -124,7 +124,7 @@ function normalize_bundle_to_tables(bundle::_saaq_bundle_type)::Tuple{DataFrame,
 
     warnings_rows = Dict{String,Any}[
         Dict{String,Any}("run_id" => m.run_id, "warning_category" => w.category,
-         "warning_message" => w.message, "tensor_name" => _nothing_to_missing(w.tensor_name), "severity" => "info")
+         "warning_message" => w.message, "tensor_name" => _nothing_to_missing(w.tensor_name), "severity" => w.severity)
         for w in bundle.warnings
     ]
     warnings_df = isempty(warnings_rows) ? DataFrame(run_id=String[], warning_category=String[], warning_message=String[], tensor_name=Union{String,Missing}[], severity=String[]) : DataFrame(warnings_rows)
@@ -133,18 +133,21 @@ function normalize_bundle_to_tables(bundle::_saaq_bundle_type)::Tuple{DataFrame,
 end
 
 """
-    normalize_bundles_dir(input_dir::AbstractString) -> (DataFrame, DataFrame, DataFrame)
+    normalize_bundles_dir(input_dir::AbstractString; strict=false) -> (DataFrame, DataFrame, DataFrame)
 
 Batch-normalize all bundles under `input_dir` into unified DataFrames.
 
 Deduplicates by `run_id`: if the same run_id appears in multiple bundles,
-only the last-loaded bundle's data is retained.
+only the last-loaded bundle's data is retained. Load failures produce a summary
+with the count and paths of skipped bundles. Pass `strict=true` to raise that
+summary as an error instead of returning partial tables.
 """
-function normalize_bundles_dir(input_dir::AbstractString)::Tuple{DataFrame, DataFrame, DataFrame}
+function normalize_bundles_dir(input_dir::AbstractString; strict::Bool=false)::Tuple{DataFrame, DataFrame, DataFrame}
     runs_dfs = DataFrame[]
     metrics_dfs = DataFrame[]
     warnings_dfs = DataFrame[]
-    bundle_seq = 0
+    failed_paths = String[]
+    found = 0
 
     if !isdir(input_dir)
         error("Input directory not found: $(input_dir)")
@@ -153,20 +156,30 @@ function normalize_bundles_dir(input_dir::AbstractString)::Tuple{DataFrame, Data
     for (root, dirs, files) in walkdir(input_dir)
         if "run_manifest.json" in files
             bundle_path = root
+            found += 1
             try
                 bundle = _load_saaq_bundle(bundle_path)
                 runs_df, metrics_df, warnings_df = normalize_bundle_to_tables(bundle)
-                bundle_seq += 1
-                runs_df._bundle_seq = fill(bundle_seq, nrow(runs_df))
-                metrics_df._bundle_seq = fill(bundle_seq, nrow(metrics_df))
-                warnings_df._bundle_seq = fill(bundle_seq, nrow(warnings_df))
+                runs_df._bundle_seq = fill(found, nrow(runs_df))
+                metrics_df._bundle_seq = fill(found, nrow(metrics_df))
+                warnings_df._bundle_seq = fill(found, nrow(warnings_df))
                 push!(runs_dfs, runs_df)
                 push!(metrics_dfs, metrics_df)
                 push!(warnings_dfs, warnings_df)
             catch e
-                @warn "Failed to load bundle at $(bundle_path): $(e)"
+                e isa InterruptException && rethrow()
+                push!(failed_paths, bundle_path)
+                @warn "Failed to load bundle at $(bundle_path): $(sprint(showerror, e))"
             end
         end
+    end
+
+    if !isempty(failed_paths)
+        summary = "normalize_bundles_dir: $(length(failed_paths)) of $(found) bundle(s) under " *
+                  "$(input_dir) failed to load and were skipped:\n  " *
+                  join(failed_paths, "\n  ")
+        strict && error(summary * "\n(strict=true)")
+        @warn summary
     end
 
     if isempty(runs_dfs)

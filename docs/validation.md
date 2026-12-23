@@ -41,8 +41,14 @@ julia --project=. scripts/validate_saaq_bundle.jl test/fixtures/bundles/nonexist
 ```bash
 julia --project=. scripts/ingest_saaq_bundles.jl test/fixtures/bundles/ /tmp/saaq_normalized/
 # Expected: writes runs_table.csv, metrics_table.csv, warnings_table.csv under /tmp/saaq_normalized/
-# 6 runs ingested (successful_synthetic, skipped_run, failed_run, missing_optional, unknown_extras, synthetic_smokescreen)
+# 7 runs ingested, including synthetic_fallback_run with one warning
 ```
+
+By default, ingest logs each load error, lists the count and paths of skipped
+bundles, and writes the remaining runs. Use `--strict` before the two paths
+(or `normalize_bundles_dir(input_dir; strict=true)` in Julia) to fail before
+writing tables if any bundle cannot load. A valid bundle with a `failed` or
+`skipped` run status still loads in strict mode.
 
 ### Build dashboard from normalized SAAQ fixtures
 
@@ -51,6 +57,27 @@ julia --project=. scripts/build_saaq_dashboard.jl /tmp/saaq_normalized/ /tmp/saa
 # Expected: writes dashboard.html, summary.md, runs_table.csv, metrics_table.csv,
 #           warnings_table.csv under /tmp/saaq_reports/<yyyy-mm-dd>/
 ```
+
+Both reports should show one warning for `synthetic_fallback_run`. The HTML
+heatmap counts runs across all statuses by model, telemetry provenance and
+sviz prompt profile. It uses `condition`, then the normalized `extra_condition`,
+then `prompt_profile` (for example, `math_logic` maps to `sviz_math_logic`).
+Runs without a recognized profile stay in the summary and are omitted from
+the heatmap. This view supersedes the historical paired delta heatmap from GH#25.
+
+### Check historical comparison diagnostics
+
+```bash
+julia --project=. compare_saaq1_5_baseline_pair.jl
+julia --project=. compare_full_lineup_saaq1_5.jl
+```
+
+Both scripts require historical `baseline` and `treatment` runs. In a fresh
+checkout without a local `data/selected_runs.toml`, each reads the
+[example manifest](../scripts/selected_runs.template.toml) for diagnostics
+and exits with code 1. The report lists the filters and the observed
+`sviz_math_logic`, `sviz_rust_syntax` and `sviz_english_snn` conditions.
+These prompt profiles have no control pair, so neither script writes a plot.
 
 ## Grok-Ozempic Bundle Smoke Tests
 
@@ -93,6 +120,7 @@ julia --project=. scripts/ingest_grok_ozempic_bundles.jl test/fixtures/grok_ozem
 | `missing_optional/` | `real` | Many optional manifest fields absent |
 | `unknown_extras/` | `real` | Unknown extra fields in manifest + summary.metrics |
 | `synthetic_smokescreen/` | `synthetic` | Full fixture with model_slug, repeat_idx/count |
+| `synthetic_fallback_run/` | `real` | Completed with fabricated telemetry and one warning in `warnings.jsonl` |
 
 ### Grok-Ozempic Fixtures
 
@@ -105,19 +133,30 @@ julia --project=. scripts/ingest_grok_ozempic_bundles.jl test/fixtures/grok_ozem
 
 ## What Is Real vs Synthetic
 
-- **Real runs**: runs where `validation_status = "completed"` and `error = null`
-- **Synthetic runs**: fixture/test runs marked `run_status = synthetic` in the manifest
-  (currently `successful_synthetic` is marked synthetic since it has validation_status=synthetic)
-- **Skipped runs**: `validation_status = "skipped"` — incomplete runs, no metrics
-- **Failed runs**: `validation_status = "failed"` or `error !== null` — runs that errored
+Use `telemetry_provenance(telemetry_source)` to classify the numbers in a run.
+The normalizer writes this classification to `runs_table.csv` and sets
+`telemetry_measured` to true only for `measured`.
+
+| `telemetry_provenance` | Meaning |
+|---|---|
+| `measured` | The producer reports reading a CSV named by `csv_<stem>` with a nonempty stem. |
+| `synthetic` | The producer deliberately generated the telemetry. |
+| `synthetic_fallback` | The requested telemetry was unavailable, so the producer fabricated a replacement. |
+| `unknown` | The source is absent, empty or unrecognized, including a bare `csv_`. |
+
+`run_status` describes execution. For example, `synthetic_fallback_run` has
+`validation_status = "completed"` and no error, so its `run_status` is `real`.
+Its `telemetry_source` is `synthetic_fallback`, so the numbers are fabricated.
+All seven fixtures are test data, including those that simulate a measured source.
 
 ## Notes
 
 - **corinth-canal is not yet ready.** All SAAQ bundles come from synthetic fixtures
   under `test/fixtures/bundles/`. Real corinth-canal integration will be documented
   once the pipeline is live.
-- `warnings.jsonl` is defined in the corinth-canal schema but not currently emitted.
-  The warning table will always be empty until corinth-canal starts writing that file.
+- Optional `warnings.jsonl` contains one JSON object per nonblank line with
+  `message` and optional `category`, `tensor_name` and `severity` (default `info`).
+  A malformed record fails the bundle load and identifies the file and line.
 - `artifacts.json` is defined in the schema but not emitted. Artifact references
   are not yet supported in this ingestion layer.
 - Unknown manifest and metrics fields are preserved in the `extra` dict on each struct
