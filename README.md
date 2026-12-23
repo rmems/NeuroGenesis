@@ -183,7 +183,10 @@ QUALITY_CSV=/path/to/sweep.csv SR_ITERATIONS=0 julia --project=. SAAQ_quality_di
 - **Quality** reads an external sweep such as the output of
   `grok-ozempic/scripts/grok1_tau_quality_sweep.py`. Defaults are
   `TARGET_COL=reconstruction_cosine` and `FEATURE_COLS=gif_threshold,rms,kurtosis,mean_abs,std`.
-  Set `OUT_DIR` to override `outputs/quality_discovery/<csv-stem>/`.
+  Set `OUT_DIR` to a subdirectory of this checkout's `outputs/`, for example
+  `outputs/my-sweep`. Relative paths start at the repository root. The default
+  is `outputs/quality_discovery/<csv-stem>/`. Use regular directories and files
+  for these results. The driver rejects symbolic links in the output path.
 
 Latent and quality dry runs still write `sr_manifest.json`. Use a fresh
 quality output directory because the driver clears any old `pareto_front.csv`.
