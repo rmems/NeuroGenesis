@@ -22,14 +22,14 @@ fixtures under `test/fixtures/bundles/` because corinth-canal integration isn't 
 | Root `*.jl` (`SAAQ_*discovery.jl`, `compare_*.jl`, `plot_*.jl`, `import_corinth_runs.jl`) | Research/driver scripts |
 | `test/runtests.jl` (+ `test/fixtures/`) | Test suite |
 | `outputs/` | Generated artifacts, gitignored except `outputs/root_artifacts/` (a few legacy files are still tracked) |
-| `Dockerfile`, `.github/RUNNER.md` | CUDA container image and self-hosted runner notes |
+| `.github/RUNNER.md` | Native CUDA validation and self-hosted runner notes |
 
 ## Toolchain
 
 - Julia **1.12** (`[compat] julia = "1.12"`; hosted CI job). `Manifest.toml` is gitignored.
 - **GPU:** CUDA is optional (weak dependency, never installed unless you `Pkg.add("CUDA")`).
-  `CUDABackend()` falls back to CPU with a warning. The GPU jobs in `julia.yml` run on self-hosted
-  `gpu, sm120, julia-cuda, docker` runners. The `Dockerfile` builds on a CUDA 13.2.0 image.
+  `CUDABackend()` falls back to CPU with a warning. The manual jobs in `cuda.yml` run on self-hosted
+  `gpu, sm120, julia-cuda` runners.
 
 ## Commands (from `.github/workflows/julia.yml` and `README.md`)
 
@@ -45,7 +45,7 @@ julia --project=. scripts/ingest_grok_ozempic_bundles.jl test/fixtures/grok_ozem
 ```
 
 GPU-only (self-hosted): `julia --project=. -e 'using Pkg; Pkg.add("CUDA"); Pkg.test()'` and
-`bash .github/scripts/run_cuda_visuals.sh`. `Pkg.add("CUDA")` rewrites `Project.toml` (moves CUDA out
+`julia --project=. .github/scripts/validate_cuda_visuals.jl`. `Pkg.add("CUDA")` rewrites `Project.toml` (moves CUDA out
 of `[weakdeps]`), so run it only in a throwaway checkout, or undo those lines afterward. CUDA
 belongs in `[weakdeps]`, not `[deps]`.
 
