@@ -1,19 +1,23 @@
-const PkgMod = Base.require(Base.PkgId(Base.UUID("44cfe95a-1eb2-52ea-b672-e2afdf69b78f"), "Pkg"))
-PkgMod.activate(@__DIR__)
+using Pkg
+
+if abspath(PROGRAM_FILE) == @__FILE__
+    Pkg.activate(@__DIR__)
+    ENV["GKSwstype"] = get(ENV, "GKSwstype", "100")
+    ENV["QT_QPA_PLATFORM"] = get(ENV, "QT_QPA_PLATFORM", "offscreen")
+end
 
 using CSV
 using DataFrames
-const DatesMod = Base.require(Base.PkgId(Base.UUID("ade2ca70-3891-5945-98fb-dc099432e06a"), "Dates"))
-const RandomMod = Base.require(Base.PkgId(Base.UUID("9a3f8284-a2c9-5f02-9a11-845980a1fd5c"), "Random"))
-
-ENV["GKSwstype"] = get(ENV, "GKSwstype", "100")
-ENV["QT_QPA_PLATFORM"] = get(ENV, "QT_QPA_PLATFORM", "offscreen")
 using Plots
+import Dates
+import Random
+import Surrogate_Viz
+const SV = Surrogate_Viz
+include(joinpath(@__DIR__, "src", "telemetry_inventory.jl"))
 
-include(joinpath(@__DIR__, "src", "Surrogate_Viz.jl"))
-const SV = getfield(Main, :Surrogate_Viz)
-
-const TICK_PATTERN = r"^tick=(\d+) best_walker=(\d+) elapsed_us=(\d+) gpu_temp_c=([-+0-9.eE]+) gpu_power_w=([-+0-9.eE]+) cpu_tctl_c=([-+0-9.eE]+) cpu_package_power_w=([-+0-9.eE]+)$"
+const HARDWARE_CHANNELS = (:gpu_temp_c, :gpu_power_w, :cpu_tctl_c, :cpu_package_power_w)
+const LATENT_CHANNELS = (:avg_pop_firing_rate_hz, :routing_entropy)
+const TICK_FIELDS = ("tick", "best_walker", "elapsed_us")
 
 # Sourced from the label registry rather than retyped. Previously this list and
 # compare_full_lineup_saaq1_5.jl's MODEL_ORDER were byte-identical copies of
@@ -28,8 +32,8 @@ function model_name()
 end
 
 function default_dashboard_path()
-    stamp = DatesMod.format(DatesMod.now(), "yyyymmdd_HHMMSS")
-    suffix = RandomMod.randstring(6)
+    stamp = Dates.format(Dates.now(), "yyyymmdd_HHMMSS")
+    suffix = Random.randstring(6)
     dir = joinpath(@__DIR__, "outputs", model_name(), "dashboards", string(stamp, "_", suffix))
     mkpath(dir)
     return joinpath(dir, "saaq1_5_validation_dashboard.png")
@@ -62,130 +66,155 @@ end
 
 output_path() = length(ARGS) >= 3 ? ARGS[3] : default_dashboard_path()
 
-function load_latent_data(path::AbstractString)
-    df = CSV.read(path, DataFrame)
-    required = [
-        :timestamp_ms,
-        :avg_pop_firing_rate_hz,
-        :routing_entropy,
-        :gpu_temp_c,
-        :gpu_power_w,
-        :cpu_tctl_c,
-        :cpu_package_power_w,
-    ]
-    missing = setdiff(required, Symbol.(names(df)))
-    isempty(missing) || error("Missing required latent columns in $(path): $(join(string.(missing), ", "))")
-    nrow(df) > 0 || error("No latent rows found in $(path)")
+function numeric_reading(raw)
+    value = raw isa AbstractString ? tryparse(Float64, raw) : raw
+    return SV.is_finite_visual(value) ? Float64(value) : missing
+end
 
-    df.tick = Int.(round.(df.timestamp_ms))
-    sort!(df, :tick)
+function load_latent_data(path::AbstractString)
+    bytes = TelemetryInventory.telemetry_bytes(path)
+    historical = TelemetryInventory.historical_source(path, bytes)
+    df = CSV.read(bytes, DataFrame)
+    required = [:timestamp_ms, LATENT_CHANNELS...]
+    absent = setdiff(required, propertynames(df))
+    isempty(absent) || error("Missing required latent columns in $(path): $(join(absent, ", "))")
+    nrow(df) > 0 || error("No latent rows found in $(path)")
+    all(t -> t isa Real && !(t isa Bool) && isfinite(t), df.timestamp_ms) ||
+        error("Expected finite numeric timestamp_ms values in $path")
+
+    # A single non-numeric token can make CSV infer strings for a whole column.
+    delta = SV.detect_delta_column([df])
+    for channel in (delta, LATENT_CHANNELS..., HARDWARE_CHANNELS...)
+        hasproperty(df, channel) || continue
+        raw = df[!, channel]
+        readings = numeric_reading.(raw)
+        invalid = count(ismissing, readings) - count(ismissing, raw)
+        if invalid > 0
+            kind = channel in HARDWARE_CHANNELS ? "hardware" : "latent"
+            channel == delta && (kind = "target")
+            @warn "Invalid $kind readings treated as missing" invalid channel path
+        end
+        df[!, channel] = readings
+    end
+
+    sort!(df, :timestamp_ms)
+    metadata!(df, "historical_source", historical; style=:note)
     return df
+end
+
+function tick_fields(line)
+    fields = Dict{String,String}()
+    for token in split(line)
+        parts = split(token, '='; limit=2)
+        length(parts) == 2 || continue
+        key, value = parts
+        haskey(fields, key) && return nothing
+        fields[key] = value
+    end
+    required = map(TICK_FIELDS) do key
+        raw = get(fields, key, "")
+        occursin(r"^[0-9]+$", raw) ? tryparse(Int, raw) : nothing
+    end
+    any(isnothing, required) && return nothing
+    return required, fields
 end
 
 function load_tick_data(path::AbstractString)
     ticks = Int[]
     best_walkers = Int[]
     elapsed_us = Int[]
-    gpu_temp_c = Float64[]
-    gpu_power_w = Float64[]
-    cpu_tctl_c = Float64[]
-    cpu_package_power_w = Float64[]
+    hardware = NamedTuple{HARDWARE_CHANNELS}(Union{Missing,Float64}[] for _ in HARDWARE_CHANNELS)
 
-    for line in eachline(path)
-        match_result = match(TICK_PATTERN, line)
-        match_result === nothing && continue
-
-        push!(ticks, parse(Int, match_result.captures[1]))
-        push!(best_walkers, parse(Int, match_result.captures[2]))
-        push!(elapsed_us, parse(Int, match_result.captures[3]))
-        push!(gpu_temp_c, parse(Float64, match_result.captures[4]))
-        push!(gpu_power_w, parse(Float64, match_result.captures[5]))
-        push!(cpu_tctl_c, parse(Float64, match_result.captures[6]))
-        push!(cpu_package_power_w, parse(Float64, match_result.captures[7]))
+    bytes = TelemetryInventory.telemetry_bytes(path)
+    historical = TelemetryInventory.historical_source(path, bytes)
+    invalid = 0
+    skipped = 0
+    for line in eachline(IOBuffer(bytes))
+        isempty(strip(line)) && continue
+        parsed = tick_fields(line)
+        if isnothing(parsed)
+            skipped += 1
+            continue
+        end
+        (tick, walker, elapsed), fields = parsed
+        push!(ticks, tick)
+        push!(best_walkers, walker)
+        push!(elapsed_us, elapsed)
+        for channel in HARDWARE_CHANNELS
+            raw = get(fields, string(channel), missing)
+            value = numeric_reading(raw)
+            !ismissing(raw) && ismissing(value) && (invalid += 1)
+            push!(hardware[channel], value)
+        end
     end
+    invalid > 0 && @warn "Invalid hardware readings treated as missing" invalid path
+    skipped > 0 && @warn "Skipped malformed tick rows" skipped path
 
     isempty(ticks) && error("No tick data found in $(path).")
-
-    return DataFrame(
-        tick = ticks,
-        best_walker = best_walkers,
-        elapsed_us = elapsed_us,
-        gpu_temp_c = gpu_temp_c,
-        gpu_power_w = gpu_power_w,
-        cpu_tctl_c = cpu_tctl_c,
-        cpu_package_power_w = cpu_package_power_w,
-    )
-end
-
-function scaled_overlay(signal, target)
-    length(signal) == length(target) || error("Overlay length mismatch")
-    isempty(signal) && return Float64[]
-
-    signal_values = Float64.(signal)
-    target_values = Float64.(target)
-
-    signal_lo = minimum(signal_values)
-    signal_hi = maximum(signal_values)
-    target_lo = minimum(target_values)
-    target_hi = maximum(target_values)
-
-    if signal_hi - signal_lo < 1e-9
-        fill((target_lo + target_hi) / 2, length(signal_values))
-    elseif target_hi - target_lo < 1e-9
-        fill(target_lo, length(signal_values))
-    else
-        target_lo .+ ((signal_values .- signal_lo) ./ (signal_hi - signal_lo)) .* (target_hi - target_lo)
-    end
+    df = DataFrame(; tick = ticks, best_walker = best_walkers, elapsed_us, hardware...)
+    metadata!(df, "historical_source", historical; style=:note)
+    return df
 end
 
 function build_dashboard(latent_df::DataFrame, tick_df::DataFrame)
-    default(fontfamily = "Helvetica", legend = :topright, lw = 2, size = (1500, 1200), dpi = 180)
+    delta = SV.detect_delta_column([latent_df])
+    for channel in (delta, LATENT_CHANNELS...)
+        any(SV.is_finite_visual, latent_df[!, channel]) || error("No finite values in $(channel)")
+    end
+    series = delta == :saaq_delta_q_v15_target ? "SAAQ 1.5" : "SAAQ"
+    historical_latent = !isnothing(metadata(latent_df, "historical_source", nothing))
+    historical_ticks = !isnothing(metadata(tick_df, "historical_source", nothing))
+    title = historical_latent ? "$series — Quarantined historical latent telemetry" : "$series — Diagnostic (provenance unverified)"
+    historical_ticks && !historical_latent && (title *= " — Quarantined tick log")
+    walker_title = historical_ticks ? "Walker Activity — Quarantined tick log" : "Walker Activity"
 
-    p1 = plot(
-        latent_df.tick,
-        latent_df.avg_pop_firing_rate_hz;
-        label = SV.pretty_column("avg_pop_firing_rate_hz"),
-        color = :navy,
-        xlabel = SV.pretty_column("tick"),
-        ylabel = SV.pretty_column("avg_pop_firing_rate_hz"),
-        title = "SAAQ 1.5 Validation: Firing Rate",
+    function latent_panel(column, heading, color)
+        plot(
+            latent_df.timestamp_ms, latent_df[!, column];
+            xlabel = SV.pretty_column(:timestamp_ms), xformatter = :plain,
+            ylabel = SV.pretty_column(column), title = heading,
+            color, lw = 2, legend = false,
+            marker = :circle, markersize = 2, markerstrokewidth = 0,
+        )
+    end
+
+    panels = [
+        latent_panel(delta, title, :crimson),
+        latent_panel(:avg_pop_firing_rate_hz, "Firing Rate", :navy),
+        latent_panel(:routing_entropy, "Routing Entropy", :darkgreen),
+        scatter(
+            tick_df.tick, tick_df.best_walker;
+            xlabel = SV.pretty_column(:tick), ylabel = SV.pretty_column(:best_walker),
+            title = walker_title, color = :purple4, legend = false,
+            markersize = 2, markerstrokewidth = 0, markeralpha = 0.65,
+        ),
+    ]
+
+    # Latent samples and walker ticks have independent clocks and row counts.
+    # Keep gaps in each channel and omit hardware panels without any readings.
+    for (df, axis) in ((latent_df, :timestamp_ms), (tick_df, :tick))
+        channels = filter(HARDWARE_CHANNELS) do col
+            hasproperty(df, col) && any(SV.is_finite_visual, df[!, col])
+        end
+        isempty(channels) && continue
+        panel = plot(;
+            xlabel = SV.pretty_column(axis), xformatter = :plain,
+            title = "Hardware Telemetry", legend = :topright,
+        )
+        for col in channels
+            plot!(
+                panel, df[!, axis], df[!, col]; label = SV.pretty_column(col), lw = 2,
+                marker = :circle, markersize = 1.5, markerstrokewidth = 0,
+            )
+        end
+        push!(panels, panel)
+    end
+
+    n = length(panels)
+    return plot(
+        panels...; layout = (n, 1), size = (1500, 300 * n), dpi = 180,
+        fontfamily = "Helvetica", margin = 5Plots.mm, right_margin = 13Plots.mm,
     )
-
-    p2 = plot(
-        latent_df.tick,
-        latent_df.routing_entropy;
-        label = SV.pretty_column("routing_entropy"),
-        color = :darkgreen,
-        xlabel = SV.pretty_column("tick"),
-        ylabel = SV.pretty_column("routing_entropy"),
-        title = "Routing Entropy",
-    )
-
-    p3 = scatter(
-        tick_df.tick,
-        tick_df.best_walker;
-        label = SV.pretty_column("best_walker"),
-        color = :purple4,
-        markersize = 4,
-        xlabel = SV.pretty_column("tick"),
-        ylabel = SV.pretty_column("best_walker"),
-        title = "Walker Activity",
-    )
-
-    p4 = plot(
-        latent_df.tick,
-        latent_df.gpu_temp_c;
-        label = SV.pretty_column("gpu_temp_c"),
-        color = :orange3,
-        xlabel = SV.pretty_column("tick"),
-        ylabel = "Telemetry",
-        title = "Raw Telemetry Channels",
-    )
-    plot!(p4, latent_df.tick, latent_df.gpu_power_w; label = SV.pretty_column("gpu_power_w"), color = :royalblue3)
-    plot!(p4, latent_df.tick, latent_df.cpu_tctl_c; label = SV.pretty_column("cpu_tctl_c"), color = :forestgreen)
-    plot!(p4, latent_df.tick, latent_df.cpu_package_power_w; label = SV.pretty_column("cpu_package_power_w"), color = :brown3)
-
-    plot(p1, p2, p3, p4; layout = (4, 1))
 end
 
 function main()
@@ -203,4 +232,6 @@ function main()
     println("Saved dashboard to $(output_file)")
 end
 
-main()
+if abspath(PROGRAM_FILE) == @__FILE__
+    main()
+end
