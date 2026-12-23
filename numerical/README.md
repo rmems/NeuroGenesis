@@ -28,7 +28,8 @@ Use a trusted local Git checkout on Linux with Python 3.12+ and Git available.
 The adapter executes that checkout's code. The digest checks for measurement
 drift and is not a sandbox. No provider, external runtime, or GPU is needed.
 
-Julia sends the ordered plan to a single isolated Python process. The adapter
+Julia reads the selected checkout's HEAD with LibGit2 and sends that revision
+and the ordered plan to a single isolated Python process. The adapter
 uses the existing reference generator and oracle, validates each verdict and
 reproduces each measurement. It records the current commit but leaves dirty
 state unknown. Julia compares every other field with the pinned originals,

@@ -31,6 +31,12 @@ end
 
 if haskey(ENV, "SYNTHETIC_FACTORY")
     @testset "live five-family reference replay" begin
-        @test replay_reference(ENV["SYNTHETIC_FACTORY"]) == golden_records(ENV["SYNTHETIC_FACTORY"])
+        factory = ENV["SYNTHETIC_FACTORY"]
+        original = golden_records(factory)
+        mktempdir() do dir
+            withenv("GIT_DIR"=>dir, "GIT_WORK_TREE"=>dir) do
+                @test replay_reference(factory) == original
+            end
+        end
     end
 end

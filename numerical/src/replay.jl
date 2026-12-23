@@ -1,3 +1,5 @@
+import LibGit2
+
 const ADAPTER = joinpath(@__DIR__, "..", "adapter", "factory.py")
 
 # Only fresh output from our adapter reaches this function. Validate again on
@@ -16,11 +18,22 @@ end
 
 function reference_run(factory, seed; count=4, round=1)
     plan = trial_plan(seed; count, round)
-    request = JSON.json((; seed, round, module_digest=REFERENCE_MODULE,
+    root = realpath(factory)
+    commit = LibGit2.with(LibGit2.GitRepo(root)) do repo
+        string(LibGit2.head_oid(repo))
+    end
+    request = JSON.json((; seed, round, commit, module_digest=REFERENCE_MODULE,
                          trials=[(t.family, t.index) for t in plan]))
-    cmd = `python3 -I -B $ADAPTER $(realpath(factory))`
+    # Factory's own revision checks must also use the selected checkout.
+    cmd = addenv(`python3 -I -B $ADAPTER $root`, "GIT_DIR"=>nothing,
+                 "GIT_WORK_TREE"=>nothing, "GIT_COMMON_DIR"=>nothing,
+                 "GIT_INDEX_FILE"=>nothing, "GIT_OBJECT_DIRECTORY"=>nothing,
+                 "GIT_ALTERNATE_OBJECT_DIRECTORIES"=>nothing)
     # Wait for a successful subprocess exit before making any results visible.
-    receive(readlines(pipeline(cmd; stdin=IOBuffer(request))), plan)
+    lines = readlines(pipeline(cmd; stdin=IOBuffer(request), stderr=stderr))
+    rows = receive(lines, plan)
+    all(row -> row["oracle"]["commit"] == commit, rows) || error("Factory revision mismatch")
+    return rows
 end
 
 function compare_reference(original, regenerated)
