@@ -19,8 +19,17 @@ jobs:
       - uses: julia-actions/setup-julia@4c0cb0fce8556fdb04a90347310e5db8b1f98fb9 # v2.7.0
         with:
           version: "1.12"
-      - name: Test the isolated numerical package
-        run: julia --project=numerical -e 'using Pkg; Pkg.test()'
+      - name: Check out the pinned reference simulator and fixtures
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: rmems/synthetic-factory
+          ref: d91a019d5cfbd005873c978df619322ac0f34a1d
+          path: factory-reference
+          persist-credentials: false
+      - name: Test numerical generation and replay
+        env:
+          SYNTHETIC_FACTORY: ${{ github.workspace }}/factory-reference
+        run: julia --project=numerical -e 'using Pkg; Pkg.instantiate(); Pkg.test()'
 
   test-cpu:
     # CPU-only job. This is the one that runs locally on your machine
