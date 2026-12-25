@@ -13,6 +13,14 @@ include("fixtures/leaky_integrator.jl")
     @test Set(t.group for t in fit) == Set(2:5)
     @test Set(t.group for t in holdout) == Set((1, 6))
     @test isempty(intersect(Set(t.drive for t in fit), Set(t.drive for t in holdout)))
+    for population in (fit, holdout)
+        drives = Set(t.drive for t in population)
+        @test length(drives) == length(population) ÷ 2
+        for drive in drives
+            starts = [first(t.voltage) for t in population if t.drive == drive]
+            @test length(starts) == length(unique(starts)) == 2
+        end
+    end
 
     # Estimate the one-step law from fit transitions alone. Evaluate it
     # recursively on each held-out drive using only its initial observation.
