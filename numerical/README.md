@@ -4,6 +4,17 @@ Use this isolated Julia 1.12 environment for the first numerical corpus.
 The root Surrogate_Viz environment remains available for existing analysis.
 No plots, GPU runtime, or symbolic search packages are required here.
 
+The numerical tests include a small offline known-law recovery fixture for
+dimensionless subthreshold leaky-integrator dynamics. A closed-form source
+generates trajectories with two seeded initial conditions per constant drive.
+The fit set uses four drive regimes, while the two outer regimes are held out
+as whole groups. The test fits the one-step decay using the fit set and scores
+recursive rollouts against the analytic trajectories under the held-out drives.
+The fixture records its source digest, seed, Julia version, and sampling
+interval. Its time constant is ground truth for evaluation. A future search
+should receive only the fit observations. This is a benchmark for known-law
+recovery with a fixed time constant, without spikes or resets.
+
 ```sh
 julia --project=numerical -e 'using Pkg; Pkg.instantiate(); Pkg.test()'
 SYNTHETIC_FACTORY=/path/to/synthetic-factory julia --project=numerical numerical/test/runtests.jl
