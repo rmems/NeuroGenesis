@@ -86,8 +86,8 @@ function validate(doc)
     # distinguishes booleans from integers and excludes undeclared features.
     expected = fixture()
     canonical(rows) == canonical(expected["rows"]) || return reject("invalid_examples")
-    canonical(doc) == canonical(expected) || return reject("invalid_contract")
     doc["manifest_sha256"] == APPROVED_MANIFEST || return reject("unapproved_manifest")
+    canonical(doc) == canonical(expected) || return reject("invalid_contract")
     return (eligible=true, reason="accepted", scope=SCOPE, manifest_sha256=APPROVED_MANIFEST)
 end
 

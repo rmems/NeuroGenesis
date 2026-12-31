@@ -33,6 +33,19 @@ end
     end
 end
 
+@testset "training-v1 integrity does not grant approval" begin
+    doc = TrainingData.fixture()
+    doc["manifest"]["generator"] = "rmems/NeuroGenesis/bit-recall@2"
+    @test TrainingData.validate(doc).reason == "manifest_hash"
+    rehash!(doc)
+    @test doc["manifest_sha256"] != TrainingData.APPROVED_MANIFEST
+    @test TrainingData.validate(doc) == (eligible=false, reason="unapproved_manifest")
+
+    doc = TrainingData.fixture()
+    doc["oracle"] = 42
+    @test TrainingData.validate(doc) == (eligible=false, reason="invalid_contract")
+end
+
 @testset "training-v1 fail closed even after rehashing" begin
     check(doc) = TrainingData.validate(doc).reason
     @test check(Dict("schema" => "neurogenesis/pairs-v1", "eligible" => true)) == "research_only"
@@ -43,12 +56,12 @@ end
     doc = TrainingData.fixture()
     doc["manifest"]["dt_ms"] = 0
     @test check(doc) == "manifest_hash"
-    @test check(rehash!(doc)) == "invalid_contract"
+    @test check(rehash!(doc)) == "unapproved_manifest"
     delete!(doc["manifest"], "permitted_use")
     @test check(rehash!(doc)) == "rights"
     for (key, value, reason) in (("eligible", 1, "ineligible"), ("schema", "v9", "unknown_schema"),
-                                 ("provenance", "unverified", "invalid_contract"),
-                                 ("layout", "time_channels", "invalid_contract"))
+                                 ("provenance", "unverified", "unapproved_manifest"),
+                                 ("layout", "time_channels", "unapproved_manifest"))
         doc = TrainingData.fixture()
         doc["manifest"][key] = value
         @test check(rehash!(doc)) == reason
