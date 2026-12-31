@@ -113,11 +113,16 @@ The expected verdicts in order are exit 0 and exit 1.
 {"eligible":false,"reason":"rights"}
 ```
 
+The CLI accepts regular files up to 8192 bytes including whitespace.
+Other file types return `unsupported_file` and larger files return `too_large`.
+Require exactly three top-level keys, `manifest`, `manifest_sha256` and
+`rows`. Extra members return `invalid_contract` even with valid hashes.
+
 Both documents use `neurogenesis/training-v1`. Hash the ordered `rows` array
 and the `manifest` object separately with SHA-256 over compact UTF-8 JSON,
 recursively sorted object keys, no trailing newline. Require this encoding
-for the whole document apart from surrounding whitespace. The manifest
-binds the rows via `rows_sha256`. The outer `manifest_sha256` must match
+for the whole document apart from surrounding JSON whitespace (space, tab, CR or LF).
+The manifest binds the rows via `rows_sha256`. The outer `manifest_sha256` must match
 the recomputed digest and the approved pin. The restricted control has
 manifest digest `9878a07234f45ca9b6db96707f2bef56dee71162b8ef5b8e9d9e83769b22239f`.
 Both have rows digest `1466076cacb993825f50c747eecb971a85a434b26cea5e3932757418c0bde2b8`.
@@ -136,6 +141,7 @@ Only `input` feeds the model. Each column is one millisecond. The single
 channel contains the parent seed's bits from least significant to most
 significant, complemented for the inverted variant. Input, target and their
 Boolean masks are channels × time (1 × 4). Reset before the first tick of
-every window, consume all four inputs and score the previous bit at columns
-2–4 only. The masked first target is zero. Keep identities, seeds, targets
-and metadata outside features. No oracle state is present.
+every row, including each paired variant. Consume all four inputs and score
+the previous bit at columns 2–4 only. The masked first target is zero.
+Keep identities, seeds, targets and metadata outside features.
+No oracle state is present.

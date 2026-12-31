@@ -79,3 +79,29 @@ end
         @test check(rehash!(doc)) == "invalid_examples"
     end
 end
+
+include(joinpath(@__DIR__, "..", "bin", "training_data.jl"))
+
+@testset "training-v1 CLI file boundaries" begin
+    function verdict(path)
+        out = IOBuffer()
+        code = main(["validate", path], out)
+        result = JSON.parse(String(take!(out)))
+        @test result["eligible"] === (code == 0)
+        return code, result["reason"]
+    end
+    mktempdir(@__DIR__) do dir
+        @test verdict(dir) == (1, "unsupported_file")
+        path = joinpath(dir, "fixture.json")
+        raw = TrainingData.canonical(TrainingData.fixture())
+        padded = " \t\r\n" * raw * repeat(" ", 8192 - 4 - sizeof(raw))
+        @test write(path, padded) == 8192
+        @test verdict(path) == (0, "accepted")
+        write(path, padded * " ")
+        @test verdict(path) == (1, "too_large")
+        for text in ("\u00a0" * raw, raw * "\u00a0")
+            write(path, text)
+            @test first(verdict(path)) == 1
+        end
+    end
+end
