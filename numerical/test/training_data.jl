@@ -1,0 +1,68 @@
+using NeuroGenesis: TrainingData
+
+function rehash!(doc)
+    doc["manifest"]["rows_sha256"] = TrainingData.digest(doc["rows"])
+    doc["manifest_sha256"] = TrainingData.digest(doc["manifest"])
+    return doc
+end
+
+@testset "training-v1 synthetic reader pins" begin
+    root = joinpath(@__DIR__, "fixtures", "training-v1")
+    pins = ("a5cdad261862831827115abcac65450aa17fde4723acaf89b7615431942b78ba",
+            "9878a07234f45ca9b6db96707f2bef56dee71162b8ef5b8e9d9e83769b22239f")
+    for (i, file) in enumerate(("eligible.json", "restricted.json"))
+        raw = strip(read(joinpath(root, file), String))
+        doc = JSON.parse(raw; dicttype=Dict{String,Any})
+        @test doc["manifest_sha256"] == TrainingData.digest(doc["manifest"]) == pins[i]
+        @test TrainingData.digest(doc["rows"]) == doc["manifest"]["rows_sha256"] ==
+              "1466076cacb993825f50c747eecb971a85a434b26cea5e3932757418c0bde2b8"
+        for _ in 1:2
+            @test raw == TrainingData.canonical(TrainingData.fixture(; restricted=i == 2))
+        end
+        result = TrainingData.validate(doc)
+        @test result.eligible == (i == 1)
+        @test result.reason == ("accepted", "rights")[i]
+        rows = doc["rows"]
+        @test length(unique(r["input"] for r in rows)) == 12
+        @test [r["split"] for r in rows] == repeat(["train", "validation", "test"]; inner=4)
+        for r in rows
+            @test r["target"][1][2:4] == r["input"][1][1:3]
+            @test r["reset"] == [true, false, false, false]
+            @test r["target_mask"] == [[false, true, true, true]]
+        end
+    end
+end
+
+@testset "training-v1 fail closed even after rehashing" begin
+    check(doc) = TrainingData.validate(doc).reason
+    @test check(Dict("schema" => "neurogenesis/pairs-v1", "eligible" => true)) == "research_only"
+    doc = TrainingData.fixture()
+    doc["rows"][1]["input"][1][1] = 2
+    @test check(doc) == "rows_hash"
+    @test check(rehash!(doc)) == "invalid_examples"
+    doc = TrainingData.fixture()
+    doc["manifest"]["dt_ms"] = 0
+    @test check(doc) == "manifest_hash"
+    @test check(rehash!(doc)) == "invalid_contract"
+    delete!(doc["manifest"], "permitted_use")
+    @test check(rehash!(doc)) == "rights"
+    for (key, value, reason) in (("eligible", 1, "ineligible"), ("schema", "v9", "unknown_schema"),
+                                 ("provenance", "unverified", "invalid_contract"),
+                                 ("layout", "time_channels", "invalid_contract"))
+        doc = TrainingData.fixture()
+        doc["manifest"][key] = value
+        @test check(rehash!(doc)) == reason
+    end
+    for key in ("id", "source", "parent_seed", "pair")
+        doc = TrainingData.fixture()
+        rows = doc["rows"]
+        rows[7][key] = rows[1][key]
+        @test check(rehash!(doc)) == (key == "id" ? "duplicate_identity" : "split_overlap")
+    end
+    for (key, value) in (("input", [Any[true, 0, 0, 0]]), ("target_mask", [[true]]),
+                         ("reset", fill(false, 4)), ("oracle", 42), ("input", [[nothing]]))
+        doc = TrainingData.fixture()
+        doc["rows"][1][key] = value
+        @test check(rehash!(doc)) == "invalid_examples"
+    end
+end

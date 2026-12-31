@@ -45,3 +45,4 @@ end
 include("replay.jl")
 include("corpus.jl")
 include("leaky_integrator.jl")
+include("training_data.jl")
