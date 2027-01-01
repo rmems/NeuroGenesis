@@ -90,9 +90,18 @@ include(joinpath(@__DIR__, "..", "bin", "training_data.jl"))
         @test result["eligible"] === (code == 0)
         return code, result["reason"]
     end
-    mktempdir(@__DIR__) do dir
+    mktempdir() do dir
         @test verdict(dir) == (1, "unsupported_file")
+        if Sys.isunix()
+            fifo = joinpath(dir, "fifo")
+            run(`mkfifo $fifo`)
+            @test verdict(fifo) == (1, "unsupported_file")
+        end
         path = joinpath(dir, "fixture.json")
+        restricted = TrainingData.fixture(; restricted=true)
+        restricted["extra"] = true
+        write(path, TrainingData.canonical(restricted))
+        @test verdict(path) == (1, "rights")
         raw = TrainingData.canonical(TrainingData.fixture())
         padded = " \t\r\n" * raw * repeat(" ", 8192 - 4 - sizeof(raw))
         @test write(path, padded) == 8192

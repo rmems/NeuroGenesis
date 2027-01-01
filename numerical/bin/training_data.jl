@@ -5,8 +5,14 @@ const MAX_DOCUMENT_BYTES = 8192
 
 function validate_file(path)
     isfile(path) || return TrainingData.reject("unsupported_file")
-    bytes = open(path) do io
+    # A path can change after the preflight. Check the opened file before reading.
+    flags = Base.Filesystem.JL_O_RDONLY | Base.Filesystem.JL_O_NONBLOCK
+    io = Base.Filesystem.open(path, flags)
+    bytes = try
+        isfile(stat(io)) || return TrainingData.reject("unsupported_file")
         read(io, MAX_DOCUMENT_BYTES + 1)
+    finally
+        close(io)
     end
     length(bytes) <= MAX_DOCUMENT_BYTES || return TrainingData.reject("too_large")
     raw = strip(String(bytes), (' ', '\t', '\r', '\n'))

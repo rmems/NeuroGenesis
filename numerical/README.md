@@ -116,7 +116,8 @@ The expected verdicts in order are exit 0 and exit 1.
 The CLI accepts regular files up to 8192 bytes including whitespace.
 Other file types return `unsupported_file` and larger files return `too_large`.
 Require exactly three top-level keys, `manifest`, `manifest_sha256` and
-`rows`. Extra members return `invalid_contract` even with valid hashes.
+`rows`. Extra members return `invalid_contract` only after earlier checks pass.
+For example, the restricted fixture still returns `rights` with an extra member.
 
 Both documents use `neurogenesis/training-v1`. Hash the ordered `rows` array
 and the `manifest` object separately with SHA-256 over compact UTF-8 JSON,
