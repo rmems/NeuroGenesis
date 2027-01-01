@@ -43,5 +43,6 @@ end
 include("golden.jl")
 include("replay.jl")
 include("corpus.jl")
+include("training_data.jl")
 
 end
