@@ -96,6 +96,24 @@ include(joinpath(@__DIR__, "..", "bin", "training_data.jl"))
             fifo = joinpath(dir, "fifo")
             run(`mkfifo $fifo`)
             @test verdict(fifo) == (1, "unsupported_file")
+
+            # Simulate a FIFO substituted after the pathname check. A blocking
+            # open would stall Julia itself, so enforce the deadline externally.
+            script = joinpath(@__DIR__, "..", "bin", "training_data.jl")
+            project = dirname(Base.active_project())
+            probe = """
+                include(ARGS[1])
+                @assert validate_after_preflight(ARGS[2]) == (eligible=false, reason="unsupported_file")
+                """
+            cmd = `$(Base.julia_cmd()) --startup-file=no --project=$project -e $probe $script $fifo`
+            child = run(cmd; wait=false)
+            try
+                @test timedwait(() -> process_exited(child), 30) == :ok
+            finally
+                process_running(child) && kill(child, Base.SIGKILL)
+                wait(child)
+            end
+            @test success(child)
         end
         path = joinpath(dir, "fixture.json")
         restricted = TrainingData.fixture(; restricted=true)

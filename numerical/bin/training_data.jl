@@ -5,6 +5,10 @@ const MAX_DOCUMENT_BYTES = 8192
 
 function validate_file(path)
     isfile(path) || return TrainingData.reject("unsupported_file")
+    return validate_after_preflight(path)
+end
+
+function validate_after_preflight(path)
     # A path can change after the preflight. Check the opened file before reading.
     flags = Base.Filesystem.JL_O_RDONLY | Base.Filesystem.JL_O_NONBLOCK
     io = Base.Filesystem.open(path, flags)
